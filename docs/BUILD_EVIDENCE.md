@@ -87,3 +87,9 @@ Native Tauri desktop build/runtime (GTK/WebKitGTK dependencies not present on th
 | Mail-EX-0.1.0-windows-x64.exe | 5314961 | aac7cc375dc678c608d0b0a4419ef8d96f02c950738928aa00bdee83ccc8ec7d |
 
 The release includes SHA256SUMS.txt and build-manifest.json. Windows is unsigned; macOS Developer ID/notarization is not configured. Real provider authorization, full desktop UX, tray/notification behavior and actual target-machine installation remain unverified. No real external messages were sent.
+
+## Desktop compose regression — 2026-11-29
+
+- Source `2038f34`: optimized locked offline native Linux build completed (2m44s); Vue TypeScript and Vite builds passed. Disposable non-root, no-network Xvfb/Openbox interaction, real UI input and SQLite assertions: account saved, exact recipient/subject/body autosaved, main quit guarded while compose open, Save draft closes compose, saved draft retained. Reopened same draft and confirmed original contents; clicking the draft again retained exactly one compose window with the same XID. Dark theme/compact density selected in Settings; main process exited, relaunched with the same temporary HOME, and both preferences and account restored. Clean final quit passed.
+- A controlled dirty-close test (autosave disabled, UI showed Unsaved changes and updated subject) closed without a visible confirmation; last persisted draft remained unchanged. `d7e743c` replaces this reliance on WebView confirm with an explicit in-app confirmation, including save/error handling and disabled autosave while pending. `npm run build` passed (32 modules, CSS 23.75 kB, JS 212.42 kB). Native rebuild / confirmation interaction pending at this checkpoint.
+- No real account, network mail, production installation or cross-platform runtime test was involved. Existing v0.1.0 Release unchanged. For macOS v0.1.0 use `release/v0.1.0`, not the now-divergent master.
