@@ -188,3 +188,5 @@
 .shell[data-theme=dark]{color-scheme:dark}@media(prefers-color-scheme:dark){.shell[data-theme=system]{color-scheme:dark}}
 .shell[data-theme=light]{color-scheme:light}
 .standalone-compose .modal-head h2{font-size:18px}.standalone-compose .compose-window-actions button{min-height:31px}
+
+.close-confirm-overlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:18px;background:#101c2d80}.close-confirm-modal{width:min(480px,100%)}.close-confirm-modal p{line-height:1.6;margin:4px 0;color:var(--muted)}.close-confirm-modal .modal-actions{flex-wrap:wrap}

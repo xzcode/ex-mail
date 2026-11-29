@@ -59,6 +59,7 @@ const accountId=ref<string|null>(null), mode=ref<View>('inbox'), folderName=ref(
 const query=ref(''), offset=ref(0), more=ref(false), destination=ref('')
 const status=ref(''), error=ref(''), busy=ref(false), loading=ref(false)
 const dialog=ref<'account'|'compose'|'oauth'|null>(null), editId=ref<string|null>(null), draftId=ref<string|null>(null)
+const closePrompt=ref<'compose'|'quit'|null>(null)
 const preset=ref('custom')
 const oauthForm=ref<OAuthRequest>({provider:'google',client_id:'',desktop_client_secret:'',email:'',name:'',color:'#507ed8',account_id:null})
 const oauthWaiting=ref(false),oauthCanceling=ref(false)
@@ -245,11 +246,31 @@ function applyPreset(){
   const v=p[preset.value]
   if(v){[form.value.imap_host,form.value.smtp_host,form.value.smtp_port,form.value.smtp_starttls]=v;form.value.imap_port=993}
 }
+function finishComposeClose(){
+  if(detachedCompose){void closeDetachedCompose();return}
+  dialog.value=null
+}
+function requestComposeClose(){
+  if(busy.value||closePrompt.value)return
+  if(dialog.value==='compose'&&dirty.value){closePrompt.value='compose';return}
+  finishComposeClose()
+}
 function closeDialog(){
-  if(busy.value)return
-  if(detachedCompose){void getCurrentWindow().close();return}
-  if(dialog.value==='compose'&&dirty.value&&!confirm(t('Close without saving the latest changes?','关闭且不保存最近的修改？')))return
+  if(busy.value||closePrompt.value)return
+  if(dialog.value==='compose'||detachedCompose){requestComposeClose();return}
   form.value.password='';oauthForm.value.desktop_client_secret='';dialog.value=null
+}
+async function resolveClosePrompt(save:boolean){
+  const target=closePrompt.value
+  if(!target||busy.value)return
+  if(save){
+    let saved=false
+    await run(async()=>{await persistDraft(false);saved=!dirty.value})
+    if(!saved)return
+  }
+  closePrompt.value=null
+  if(target==='quit')await requestDesktopClose(true,true)
+  else finishComposeClose()
 }
 async function saveAccount(){await run(async()=>{
   const input={...form.value,username:form.value.username.trim()||form.value.email.trim(),name:form.value.name.trim()||form.value.email.trim()}
@@ -418,8 +439,8 @@ function preferenceChanged(e:StorageEvent){
   if(e.key==='autoMinutes')autoMinutes.value=Math.max(0,Number(e.newValue||0)||0)
   if(e.key==='draftAutosave')autosave.value=e.newValue!=='off'
 }
-async function requestDesktopClose(forceQuit=false){
-  if(detachedCompose||closingMain)return
+async function requestDesktopClose(forceQuit=false,confirmed=false){
+  if(detachedCompose||closingMain||closePrompt.value)return
   if(!forceQuit&&closeToTray.value){
     closingMain=true
     try{await api.hideMainToTray()}catch(e){error.value=errorText(e);status.value=t('Window remains open. Use Quit in Settings to exit.','窗口保持打开；可在设置中选择退出。')}finally{closingMain=false}
@@ -429,11 +450,15 @@ async function requestDesktopClose(forceQuit=false){
   if(organizerTab.value||dataPanel.value||calendarPanel.value||dialog.value==='account'||dialog.value==='oauth'){
     error.value=t('Close the current management or account dialog before quitting.','请先关闭当前管理或账号窗口再退出。');return
   }
-  if(dialog.value==='compose'&&dirty.value&&!confirm(t('Quit without saving the latest draft changes?','退出且不保存草稿的最近修改？')))return
+  if(dialog.value==='compose'&&dirty.value&&!confirmed){closePrompt.value='quit';return}
   closingMain=true
   try{await api.quitDesktop()}catch(e){error.value=errorText(e);closingMain=false}
 }
 function keyboard(e:KeyboardEvent){
+  if(closePrompt.value){
+    if(e.key==='Escape'&&!busy.value){e.preventDefault();closePrompt.value=null}
+    return
+  }
   const mod=e.ctrlKey||e.metaKey
   if(e.repeat)return
   if(mod&&e.key.toLowerCase()==='s'&&dialog.value==='compose'){e.preventDefault();if(!busy.value)void saveDraft();return}
@@ -456,9 +481,7 @@ onMounted(async()=>{
         // Tauri's default close listener would invoke unrestricted destroy().
         // Route all confirmed editor closes through the label-bound native command.
         e.preventDefault()
-        if(busy.value)return
-        if(dirty.value&&!confirm(t('Close without saving the latest changes? The last saved draft is retained.','关闭且不保存最近修改？已保存的草稿仍会保留。')))return
-        void closeDetachedCompose()
+        requestComposeClose()
       })
     }else{
       await refreshDrafts();await refreshOutbox();await load()
@@ -473,7 +496,7 @@ onMounted(async()=>{
     }
     await api.frontendReady()
   }catch(e){error.value=errorText(e);if(detachedCompose)startupError.value=error.value}
-  draftTimer=window.setInterval(()=>{if(autosave.value&&dialog.value==='compose'&&dirty.value&&!busy.value)void run(()=>persistDraft(false))},5000)
+  draftTimer=window.setInterval(()=>{if(autosave.value&&dialog.value==='compose'&&dirty.value&&!busy.value&&!closePrompt.value)void run(()=>persistDraft(false))},5000)
 })
 onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undefined)clearInterval(draftTimer);unlistenOutbox?.();unlistenReminder?.();unlistenDrafts?.();unlistenClose?.();unlistenTraySync?.();unlistenTrayQuit?.();window.removeEventListener('storage',preferenceChanged);window.removeEventListener('keydown',keyboard)})
 </script>
@@ -598,7 +621,7 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
   </main>
   <footer v-if="!detachedCompose" role="status"><span>{{busy?t('Working…','处理中…'):t('Ready','就绪')}}</span><span>{{status}}</span><span class="error" v-if="error">{{error}}</span></footer>
   <div v-if="detachedCompose&&startupError" class="empty reading-empty"><p class="error">{{startupError}}</p><button @click="closeDetachedCompose">{{t('Close','关闭')}}</button></div>
-  <div class="overlay" v-if="dialog" @click.self="closeDialog">
+  <div class="overlay" v-if="dialog" :inert="closePrompt!==null" @click.self="closeDialog">
     <form v-if="dialog==='account'" class="modal" @submit.prevent="saveAccount">
       <div class="modal-head"><h2>{{editId?t('Edit mailbox','编辑邮箱'):t('Add mailbox','添加邮箱')}}</h2><button type="button" @click="closeDialog" :disabled="busy">×</button></div>
       <button v-if="!editId" type="button" class="oauth-entry" @click="startOAuth()">{{t('Sign in with Google or Microsoft (OAuth 2.0)','使用 Google 或 Microsoft 登录（OAuth 2.0）')}}</button>
@@ -676,6 +699,18 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
       </div>
       <div class="data-section"><h3>{{t('Keyboard shortcuts','快捷键')}}</h3><div class="shortcut-list"><span>{{t('New message','写邮件')}}</span><kbd>Ctrl / ⌘ + N</kbd><span>{{t('Search','搜索')}}</span><kbd>Ctrl / ⌘ + F</kbd><span>{{t('Synchronize','同步')}}</span><kbd>F5</kbd><span>{{t('Settings','设置')}}</span><kbd>Ctrl / ⌘ + ,</kbd><span>{{t('Save draft','保存草稿')}}</span><kbd>Ctrl / ⌘ + S</kbd></div></div>
       <div class="modal-actions"><button @click="settingsPanel=false;requestDesktopClose(true)">{{t('Quit Mail EX','退出 Mail EX')}}</button><button class="primary" @click="settingsPanel=false">{{t('Done','完成')}}</button></div>
+    </section>
+  </div>
+  <div v-if="closePrompt" class="close-confirm-overlay" role="alertdialog" aria-modal="true" aria-labelledby="close-confirm-title">
+    <section class="modal close-confirm-modal">
+      <div class="modal-head"><h2 id="close-confirm-title">{{t('Unsaved draft changes','草稿尚未保存')}}</h2></div>
+      <p>{{t('Save your latest changes before closing, or discard only the changes since the last save.','关闭前可保存最近的修改；不保存只会放弃上次保存后的修改。')}}</p>
+      <div v-if="error" class="error">{{error}}</div>
+      <div class="modal-actions">
+        <button type="button" :disabled="busy" @click="closePrompt=null">{{t('Continue editing','继续编辑')}}</button>
+        <button type="button" class="danger-text" :disabled="busy" @click="resolveClosePrompt(false)">{{t('Discard changes','不保存')}}</button>
+        <button type="button" class="primary" :disabled="busy" @click="resolveClosePrompt(true)">{{t('Save and close','保存并关闭')}}</button>
+      </div>
     </section>
   </div>
   <CalendarPanel v-if="calendarPanel" :zh="zh" :accounts="accounts" :contacts="contacts" @close="calendarPanel=false" @compose="calendarPanel=false;handleCompose($event)"/>
