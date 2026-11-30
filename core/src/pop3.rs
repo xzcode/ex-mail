@@ -82,6 +82,7 @@ impl Store{
             if exists{continue}
             let raw=session.retrieve(number)?;let m=parse(&raw);
             tx.execute("INSERT INTO messages(account_id,folder,uid_validity,uid,sender,recipients,subject,timestamp,seen,body,html_only,raw,starred,import_hash) VALUES(?,'INBOX',1,?,?,?,?,?,0,?,?,?,0,?)",params![a.id,next,m.sender,m.recipients,m.subject,m.timestamp,m.body,m.html_only,raw,key])?;
+            super::message_index::index_message(&tx,tx.last_insert_rowid(),&a.id,&raw)?;
             next+=1;report.added+=1;
         }
         // A message absent from the POP3 server remains in the local archive.
@@ -92,6 +93,7 @@ impl Store{
         let tx=self.db.unchecked_transaction()?;
         tx.execute("INSERT OR IGNORE INTO folders(account_id,name,label,kind) VALUES(?,'Sent','Sent (local)','sent')",[&a.id])?;
         tx.execute("INSERT INTO messages(account_id,folder,uid_validity,uid,sender,recipients,subject,timestamp,seen,body,html_only,raw,starred) VALUES(?1,'Sent',1,(SELECT coalesce(max(uid),0)+1 FROM messages WHERE account_id=?1 AND folder='Sent'),?2,?3,?4,?5,1,?6,?7,?8,0)",params![a.id,m.sender,m.recipients,m.subject,m.timestamp,m.body,m.html_only,raw])?;
+        super::message_index::index_message(&tx,tx.last_insert_rowid(),&a.id,&raw)?;
         tx.commit()?;Ok(())
     }
 }

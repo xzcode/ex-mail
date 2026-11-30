@@ -10,7 +10,7 @@ const ARCHIVE_FOLDER:&str="Imported";
 const DB:&str="mail.sqlite3";
 const KEY:&str="vault.key";
 const MANIFEST:&str="mail-ex-backup.json";
-const SCHEMA:i64=8;
+const SCHEMA:i64=9;
 
 pub(crate) fn migrate(db:&Connection)->Result<()>{
     db.execute_batch("ALTER TABLE messages ADD COLUMN import_hash TEXT;
@@ -71,6 +71,7 @@ fn import_message(db:&Connection,raw:&[u8],report:&mut ImportReport)->Result<()>
     let uid:i64=db.query_row("SELECT coalesce(max(uid),0)+1 FROM messages WHERE account_id=? AND folder=?",params![ARCHIVE_ID,ARCHIVE_FOLDER],|r|r.get(0))?;
     let m=parse(raw);
     db.execute("INSERT INTO messages(account_id,folder,uid_validity,uid,sender,recipients,subject,timestamp,seen,body,html_only,raw,starred,import_hash) VALUES(?,?,1,?,?,?,?,?,1,?,?,?,0,?)",params![ARCHIVE_ID,ARCHIVE_FOLDER,uid,m.sender,m.recipients,m.subject,m.timestamp,m.body,m.html_only,raw,hash])?;
+    super::message_index::index_message(db,db.last_insert_rowid(),ARCHIVE_ID,raw)?;
     report.added+=1;Ok(())
 }
 // mboxrd: one message buffer, unescape one leading > before From lines.
@@ -112,9 +113,9 @@ fn schema_signature(db:&Connection)->Result<Vec<(String,String,String)>>{
     let mut q=db.prepare("SELECT type,name,coalesce(sql,'') FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")?;
     let rows=q.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(rows)
 }
-fn check_snapshot(db:&Connection,expected:&[(String,String,String)])->Result<()>{
+fn check_snapshot(db:&Connection,expected:&[(String,String,String)],schema:i64)->Result<()>{
     let v:i64=db.query_row("PRAGMA user_version",[],|r|r.get(0))?;
-    if v!=SCHEMA||schema_signature(db)?!=expected{bail!("Backup schema differs from this Mail EX version")}
+    if v!=schema||schema_signature(db)?!=expected{bail!("Backup schema differs from this Mail EX version")}
     let result:String=db.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
     if result!="ok"{bail!("Backup database integrity check failed")}
     let bad:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",[],|r|r.get(0))?;
@@ -236,7 +237,7 @@ impl Store{
             let snapshot=Connection::open(&destination)?;
             let suspended_sends=suspend_outbox(&snapshot)?;
             snapshot.execute_batch("PRAGMA journal_mode=DELETE;")?;
-            check_snapshot(&snapshot,&schema_signature(&self.db)?)?;
+            check_snapshot(&snapshot,&schema_signature(&self.db)?,SCHEMA)?;
             verify_vault(&snapshot,&self.key)?;
             drop(snapshot);
             // Windows FlushFileBuffers requires a handle opened for writing.
@@ -255,17 +256,26 @@ impl Store{
     }
     pub fn restore_backup(&self,source:&Path,parent:&Path)->Result<SnapshotReport>{
         let manifest:Manifest=serde_json::from_reader(BufReader::new(File::open(source.join(MANIFEST))?))?;
-        if manifest.format!="mail-ex-backup"||manifest.version!=1||manifest.schema!=SCHEMA{bail!("Unsupported backup format or schema")}
+        if manifest.format!="mail-ex-backup"||manifest.version!=1||![8,SCHEMA].contains(&manifest.schema){bail!("Unsupported backup format or schema")}
         let path=private_dir(parent,"mail-ex-data")?;
         let result=(||->Result<SnapshotReport>{
             for file in [DB,KEY]{copy_private(&source.join(file),&path.join(file))?;}
             if hash_file(&path.join(DB))?!=manifest.db_sha256||hash_file(&path.join(KEY))?!=manifest.key_sha256{bail!("Backup checksum mismatch")}
             let key:[u8;32]=fs::read(path.join(KEY))?.try_into().map_err(|_|anyhow!("Invalid backup credential key"))?;
-            // Only accept a schema identical to the active application schema.
-            // Read-only inspection before opening writable or running application migrations.
+            // Accept only the exact known schema, even for an older supported backup.
+            // Inspect the copy read-only before any migration, leaving source and live data untouched.
+            let expected=if manifest.schema==SCHEMA{schema_signature(&self.db)?}else{
+                let mut reference=Connection::open_in_memory()?;
+                reference.execute_batch("PRAGMA foreign_keys=ON;")?;
+                super::migrate_schema(&mut reference,manifest.schema)?;
+                schema_signature(&reference)?
+            };
             let inspect=Connection::open_with_flags(path.join(DB),OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            check_snapshot(&inspect,&schema_signature(&self.db)?)?;verify_vault(&inspect,&key)?;drop(inspect);
-            let db=Connection::open(path.join(DB))?;
+            check_snapshot(&inspect,&expected,manifest.schema)?;verify_vault(&inspect,&key)?;drop(inspect);
+            let mut db=Connection::open(path.join(DB))?;
+            db.execute_batch("PRAGMA foreign_keys=ON;")?;
+            super::migrate_schema(&mut db,SCHEMA)?;
+            check_snapshot(&db,&schema_signature(&self.db)?,SCHEMA)?;
             let suspended_sends=suspend_outbox(&db)?;db.execute_batch("PRAGMA journal_mode=DELETE;")?;drop(db);
             Ok(SnapshotReport{directory:path.to_string_lossy().into_owned(),suspended_sends})
         })();

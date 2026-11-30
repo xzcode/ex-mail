@@ -13,6 +13,7 @@ mod organizer;
 mod portability;
 mod pop3;
 mod calendar;
+mod message_index;
 pub use calendar::{CalendarEvent,CalendarSource,NewCalendarSource,Invitation,CalendarSyncReport};
 pub use portability::{ImportReport,StorageStats,CacheReport,SnapshotReport,ARCHIVE_ID};
 pub use organizer::{Contact,MailTemplate,SavedSearch,MailRule,LabelCount,RuleReport,OutboxItem};
@@ -35,6 +36,7 @@ pub struct NewAccount {
 pub struct Summary {
     pub id: i64, pub account_id: String, pub sender: String, pub subject: String, pub timestamp: i64, pub seen: bool,
     pub folder: String, pub starred: bool,
+    pub thread_key:String, pub thread_count:i64, pub attachment_count:i64,
 }
 #[derive(Serialize)]
 pub struct Mail {
@@ -65,12 +67,12 @@ pub struct SendReport { pub sent_copy: String }
 const ACCOUNT_COLUMNS: &str = "id,name,email,username,imap_host,imap_port,smtp_host,smtp_port,smtp_starttls,color,signature,auth_kind";
 #[derive(Default,Clone,Serialize,Deserialize)]
 #[serde(default)]
-pub struct SearchFilters { pub sender:String, pub recipient:String, pub subject:String, pub since:Option<i64>,pub until:Option<i64>,pub label:String }
+pub struct SearchFilters { pub sender:String, pub recipient:String, pub subject:String, pub since:Option<i64>,pub until:Option<i64>,pub label:String, pub has_attachments:Option<bool>, pub attachment_name:String }
 #[derive(Serialize)]
 pub struct BatchFailure{pub id:i64,pub reason:String}
 #[derive(Default,Serialize)]
 pub struct BatchReport{pub succeeded:Vec<i64>,pub failed:Vec<BatchFailure>}
-const SUMMARY_COLUMNS: &str = "id,account_id,sender,subject,timestamp,seen,folder,starred";
+const SUMMARY_COLUMNS: &str = "id,account_id,sender,subject,timestamp,seen,folder,starred,thread_key,attachment_count,CASE WHEN thread_key='' THEN 1 ELSE (SELECT count(*) FROM messages AS related WHERE related.account_id=messages.account_id AND related.thread_key=messages.thread_key) END";
 const TIMEOUT: Duration = Duration::from_secs(45);
 type ImapSession = imap::Session<TlsStream<TcpStream>>;
 
@@ -79,7 +81,7 @@ fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         imap_host:r.get(4)?, imap_port:r.get(5)?, smtp_host:r.get(6)?, smtp_port:r.get(7)?, smtp_starttls:r.get(8)?, color:r.get(9)?, signature:r.get(10)?, auth_kind:r.get(11)? })
 }
 fn summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
-    Ok(Summary { id:r.get(0)?, account_id:r.get(1)?, sender:r.get(2)?, subject:r.get(3)?, timestamp:r.get(4)?, seen:r.get(5)?, folder:r.get(6)?, starred:r.get(7)? })
+    Ok(Summary { id:r.get(0)?, account_id:r.get(1)?, sender:r.get(2)?, subject:r.get(3)?, timestamp:r.get(4)?, seen:r.get(5)?, folder:r.get(6)?, starred:r.get(7)?, thread_key:r.get(8)?, attachment_count:r.get(9)?,thread_count:r.get(10)? })
 }
 fn valid_host(s: &str) -> bool {
     !s.is_empty() && s.len() <= 253 && s.chars().all(|c| c.is_ascii_alphanumeric() || c=='.' || c=='-' || c==':')
@@ -111,20 +113,14 @@ fn decrypt(key: &[u8;32], id: &str, bytes: &[u8])->Result<String>{
     String::from_utf8(plain).context("Invalid credential encoding")
 }
 
-pub struct Store { db: Connection, key: [u8;32], dir: std::path::PathBuf }
-impl Store {
-    pub fn open(dir: &Path)->Result<Self>{
-        fs::create_dir_all(dir)?;
-        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(dir,fs::Permissions::from_mode(0o700))?; }
-        let mut db=Connection::open(dir.join("mail.sqlite3"))?;
-        db.busy_timeout(Duration::from_secs(15))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+pub(crate) fn migrate_schema(db:&mut Connection,target:i64)->Result<()> {
+    if ![8,9].contains(&target){bail!("Unsupported schema migration target")}
         let initial_version:i64=db.query_row("PRAGMA user_version",[],|r|r.get(0))?;
-        if initial_version>8 { bail!("Database belongs to a newer Mail EX version") }
-        if initial_version<8 {
+        if initial_version>target { bail!("Database belongs to a newer Mail EX version") }
+        if initial_version<target {
         let migration=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let version:i64=migration.query_row("PRAGMA user_version",[],|r|r.get(0))?;
-        if version>8 { bail!("Database belongs to a newer Mail EX version") }
+        if version>target { bail!("Database belongs to a newer Mail EX version") }
         if version==0 {
             migration.execute_batch("CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, username TEXT NOT NULL, imap_host TEXT NOT NULL, imap_port INTEGER NOT NULL, smtp_host TEXT NOT NULL, smtp_port INTEGER NOT NULL, smtp_starttls INTEGER NOT NULL, color TEXT NOT NULL, secret BLOB NOT NULL);
               CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, folder TEXT NOT NULL, uid_validity INTEGER NOT NULL, uid INTEGER NOT NULL, sender TEXT NOT NULL, recipients TEXT NOT NULL, subject TEXT NOT NULL, timestamp INTEGER NOT NULL, seen INTEGER NOT NULL, body TEXT NOT NULL, html_only INTEGER NOT NULL, raw BLOB NOT NULL, UNIQUE(account_id,folder,uid_validity,uid));
@@ -178,8 +174,21 @@ impl Store {
         if version<6 { organizer::migrate(&migration)?; }
         if version<7 { portability::migrate(&migration)?; }
         if version<8 { calendar::migrate(&migration)?; }
+        if version<9&&target>=9{message_index::migrate(&migration)?;}
         migration.commit()?;
         }
+    Ok(())
+}
+
+pub struct Store { db: Connection, key: [u8;32], dir: std::path::PathBuf }
+impl Store {
+    pub fn open(dir: &Path)->Result<Self>{
+        fs::create_dir_all(dir)?;
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(dir,fs::Permissions::from_mode(0o700))?; }
+        let mut db=Connection::open(dir.join("mail.sqlite3"))?;
+        db.busy_timeout(Duration::from_secs(15))?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        migrate_schema(&mut db,9)?;
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(dir.join("mail.sqlite3"),fs::Permissions::from_mode(0o600))?; }
         if !dir.join("vault.key").exists() {
             let count:i64=db.query_row("SELECT count(*) FROM accounts",[],|r|r.get(0))?;
@@ -359,6 +368,7 @@ impl Store {
                 let parsed=parse(raw);
                 tx.execute("INSERT INTO messages(account_id,folder,uid_validity,uid,sender,recipients,subject,timestamp,seen,body,html_only,raw,starred) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     params![id,folder,validity,uid,parsed.sender,parsed.recipients,parsed.subject,parsed.timestamp,!unseen.contains(&uid),parsed.body,parsed.html_only,raw,flagged.contains(&uid)])?;
+                message_index::index_message(&tx,tx.last_insert_rowid(),id,raw)?;
                 added+=1;
             }
             if received.len()!=batch.len(){bail!("Mailbox changed during sync; retry to reconcile")}
@@ -384,10 +394,18 @@ impl Store {
         let indexed=query.chars().count()>=3&&!query.contains('\0');
         let phrase=format!("\"{}\"",query.replace('"',"\"\""));
         let fulltext=if indexed{" AND id IN (SELECT rowid FROM message_search WHERE message_search MATCH ?5)"}else{" AND (?5='' OR instr(lower(subject),lower(?5))>0 OR instr(lower(sender),lower(?5))>0 OR instr(lower(recipients),lower(?5))>0 OR instr(lower(body),lower(?5))>0)"};
-        let sql=format!("SELECT {SUMMARY_COLUMNS} FROM messages WHERE (?1 IS NULL OR account_id=?1) AND (?2 IS NULL OR folder=?2) AND (NOT ?3 OR seen=0) AND (NOT ?4 OR starred=1){fulltext} AND (?7='' OR instr(lower(sender),lower(?7))>0) AND (?8='' OR instr(lower(recipients),lower(?8))>0) AND (?9='' OR instr(lower(subject),lower(?9))>0) AND (?10 IS NULL OR timestamp>=?10) AND (?11 IS NULL OR timestamp<?11) AND (?12='' OR EXISTS(SELECT 1 FROM rule_labels l JOIN mail_rules r ON r.id=l.rule_id WHERE l.message_id=messages.id AND r.label=?12)) ORDER BY timestamp DESC,id DESC LIMIT 100 OFFSET ?6");
+        let sql=format!("SELECT {SUMMARY_COLUMNS} FROM messages WHERE (?1 IS NULL OR account_id=?1) AND (?2 IS NULL OR folder=?2) AND (NOT ?3 OR seen=0) AND (NOT ?4 OR starred=1){fulltext} AND (?7='' OR instr(lower(sender),lower(?7))>0) AND (?8='' OR instr(lower(recipients),lower(?8))>0) AND (?9='' OR instr(lower(subject),lower(?9))>0) AND (?10 IS NULL OR timestamp>=?10) AND (?11 IS NULL OR timestamp<?11) AND (?12='' OR EXISTS(SELECT 1 FROM rule_labels l JOIN mail_rules r ON r.id=l.rule_id WHERE l.message_id=messages.id AND r.label=?12)) AND (?13 IS NULL OR (attachment_count>0)=?13) AND (?14='' OR EXISTS(SELECT 1 FROM message_attachment_names a WHERE a.message_id=messages.id AND instr(a.name_folded,?14)>0)) ORDER BY timestamp DESC,id DESC LIMIT 100 OFFSET ?6");
         let mut q=self.db.prepare(&sql)?;
-        let result=q.query_map(params![account_id,folder,unread,starred,if indexed{phrase.as_str()}else{query},offset,filters.sender.trim(),filters.recipient.trim(),filters.subject.trim(),filters.since,filters.until,filters.label.trim()],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let result=q.query_map(params![account_id,folder,unread,starred,if indexed{phrase.as_str()}else{query},offset,filters.sender.trim(),filters.recipient.trim(),filters.subject.trim(),filters.since,filters.until,filters.label.trim(),filters.has_attachments,filters.attachment_name.trim().to_lowercase()],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(result)
+    }
+    /// All cached members of this conversation in the selected message's account.
+    pub fn conversation_messages(&self,id:i64,offset:u32)->Result<Vec<Summary>>{
+        let (account,key):(String,String)=self.db.query_row("SELECT account_id,thread_key FROM messages WHERE id=?",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let sql=format!("SELECT {SUMMARY_COLUMNS} FROM messages WHERE account_id=?1 AND ((?2<>'' AND thread_key=?2) OR (?2='' AND id=?3)) ORDER BY timestamp DESC,id DESC LIMIT 100 OFFSET ?4");
+        let mut q=self.db.prepare(&sql)?;
+        let rows=q.query_map(params![account,key,id,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
     pub fn batch(&self,ids:Vec<i64>,operation:&str,destination:Option<String>)->Result<BatchReport>{
         if !["read","unread","star","unstar","move","archive","trash"].contains(&operation){bail!("Unsupported batch operation")}
@@ -418,7 +436,7 @@ impl Store {
         Ok(report)
     }
     pub fn message(&self,id:i64)->Result<Mail>{
-        let (summary,mut body,html_only,recipients,raw):(Summary,String,bool,String,Vec<u8>)=self.db.query_row(&format!("SELECT {SUMMARY_COLUMNS},body,html_only,recipients,raw FROM messages WHERE id=?"),[id],|r|Ok((summary_row(r)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?)))?;
+        let (summary,mut body,html_only,recipients,raw):(Summary,String,bool,String,Vec<u8>)=self.db.query_row(&format!("SELECT {SUMMARY_COLUMNS},body,html_only,recipients,raw FROM messages WHERE id=?"),[id],|r|Ok((summary_row(r)?,r.get(11)?,r.get(12)?,r.get(13)?,r.get(14)?)))?;
         let mut html=None;let mut attachments=Vec::new();
         if let Ok(parsed)=mailparse::parse_mail(&raw){
             html=mime::body_part(&parsed,"text/html").map(|s|mime::sanitize_html(&s));
