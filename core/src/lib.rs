@@ -18,6 +18,8 @@ mod mailboxes;
 mod sync_checkpoint;
 mod mutations;
 mod idle_watch;
+mod private_transfer;
+pub use private_transfer::{PrivateTransfer,prune_transfers,copy_to_writer};
 pub use idle_watch::{IdleOutcome,IdleEvent};
 pub use mutations::MoveOutcome;
 pub use mailboxes::FolderChange;

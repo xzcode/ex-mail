@@ -24,21 +24,7 @@ case "$1" in
     esac
     rustup target add "$rust_target"
     npm run tauri -- android init --ci
-    python3 - <<'PY'
-from pathlib import Path
-import xml.etree.ElementTree as ET
-p=Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
-ns="http://schemas.android.com/apk/res/android"
-ET.register_namespace("android",ns)
-tree=ET.parse(p)
-root=tree.getroot()
-if not any(x.get(f"{{{ns}}}name")=="android.permission.INTERNET" for x in root.findall("uses-permission")):
-    ET.SubElement(root,"uses-permission",{f"{{{ns}}}name":"android.permission.INTERNET"})
-app=root.find("application")
-if app is None: raise RuntimeError("Generated Android manifest has no application")
-app.set(f"{{{ns}}}allowBackup","false")
-tree.write(p,encoding="utf-8",xml_declaration=True)
-PY
+    python3 scripts/prepare-android.py
     npm run tauri -- android build --ci --debug --apk --target "$target"
     find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print
     ;;

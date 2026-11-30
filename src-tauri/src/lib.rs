@@ -68,6 +68,7 @@ fn cancel_sync(app:AppHandle,id:String)->Result<bool,String>{
 struct OAuthGuard;
 impl Drop for OAuthGuard {fn drop(&mut self){if let Ok(mut active)=OAUTH.lock(){*active=None;}}}
 use tauri_plugin_dialog::DialogExt;
+mod document_transfer;
 use tauri_plugin_notification::NotificationExt;
 use std::path::{Path,PathBuf};
 use std::fs;
@@ -478,7 +479,10 @@ fn seed_smoke(store:&mut Store,dir:&Path)->anyhow::Result<(String,i64)>{
 }
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(){
-    tauri::Builder::default().plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init()).setup(|app| {
+    let builder=tauri::Builder::default().plugin(tauri_plugin_fs::init()).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init());
+    #[cfg(target_os="android")]
+    let builder=builder.plugin(document_transfer::share_plugin());
+    builder.setup(|app| {
         #[cfg(all(debug_assertions,desktop))]
         let smoke=std::env::args().any(|arg|arg=="--smoke-fixtures");
         #[cfg(not(all(debug_assertions,desktop)))]
@@ -499,6 +503,12 @@ pub fn run(){
         }
         #[cfg(not(all(debug_assertions,desktop)))]
         drop(store);
+        #[cfg(mobile)]
+        if let Ok(cache)=app.path().app_cache_dir(){
+            for name in ["mail-ex-import","mail-ex-export","mail-ex-share"]{
+                let _=mail_ex_core::prune_transfers(&cache.join(name),std::time::Duration::from_secs(24*60*60));
+            }
+        }
         app.manage(DataLocation{active:dir.clone(),settings});
         #[cfg(desktop)]
         app.manage(windows::ReaderWindows::default());
@@ -527,7 +537,7 @@ pub fn run(){
             std::thread::sleep(std::time::Duration::from_secs(5));
         });
         Ok(())
-    }).invoke_handler(tauri::generate_handler![list_accounts,add_account,authorize_account,cancel_oauth,update_account,remove_account,list_folders,refresh_folders,create_folder,rename_folder,delete_folder,test_account,sync_account,cancel_sync,idle_watch,stop_idle,cancel_batch,platform_mobile,list_messages,list_conversation,get_message,set_seen,set_starred,move_message,batch_messages,list_drafts,get_draft,save_draft,delete_draft,compose_from,attachment_preview,attachment_save,send_mail,list_contacts,save_contact,delete_contact,list_templates,save_template,delete_template,list_saved_searches,save_search,delete_search,list_rules,save_rule,delete_rule,preview_rule,apply_rule,list_labels,message_labels,list_outbox,enqueue_mail,dispatch_outbox,cancel_outbox,mark_interrupted_outbox,copy_outbox,delete_outbox,storage_stats,pending_storage,import_mail_files,export_mail_eml,export_mail_mbox,delete_local_mail,import_contacts_csv,export_contacts_csv,import_accounts_json,export_accounts_json,cache_preview,clear_cache,optimize_storage,create_backup,restore_backup,copy_storage,add_pop_account,list_calendar_events,save_calendar_event,delete_calendar_event,list_calendar_sources,add_calendar_source,remove_calendar_source,sync_calendar,import_calendar_ics,export_calendar_ics,message_invitations,add_invitation,invitation_reply,meeting_invitation,notification_enabled,set_notifications,windows::open_compose_window,windows::close_compose_window,windows::open_reader_window,windows::reader_snapshot,windows::frontend_ready,lifecycle::tray_available,lifecycle::hide_main_to_tray,lifecycle::quit_desktop]).run(tauri::generate_context!()).expect("Mail EX desktop startup failed");
+    }).invoke_handler(tauri::generate_handler![list_accounts,add_account,authorize_account,cancel_oauth,update_account,remove_account,list_folders,refresh_folders,create_folder,rename_folder,delete_folder,test_account,sync_account,cancel_sync,idle_watch,stop_idle,cancel_batch,platform_mobile,platform_kind,list_messages,list_conversation,get_message,set_seen,set_starred,move_message,batch_messages,list_drafts,get_draft,save_draft,delete_draft,compose_from,attachment_preview,attachment_save,attachment_share,send_mail,list_contacts,save_contact,delete_contact,list_templates,save_template,delete_template,list_saved_searches,save_search,delete_search,list_rules,save_rule,delete_rule,preview_rule,apply_rule,list_labels,message_labels,list_outbox,enqueue_mail,dispatch_outbox,cancel_outbox,mark_interrupted_outbox,copy_outbox,delete_outbox,storage_stats,pending_storage,import_mail_files,export_mail_eml,export_mail_mbox,delete_local_mail,import_contacts_csv,export_contacts_csv,import_accounts_json,export_accounts_json,cache_preview,clear_cache,optimize_storage,create_backup,restore_backup,copy_storage,add_pop_account,list_calendar_events,save_calendar_event,delete_calendar_event,list_calendar_sources,add_calendar_source,remove_calendar_source,sync_calendar,import_calendar_ics,export_calendar_ics,message_invitations,add_invitation,invitation_reply,meeting_invitation,notification_enabled,set_notifications,windows::open_compose_window,windows::close_compose_window,windows::open_reader_window,windows::reader_snapshot,windows::frontend_ready,lifecycle::tray_available,lifecycle::hide_main_to_tray,lifecycle::quit_desktop]).run(tauri::generate_context!()).expect("Mail EX desktop startup failed");
 }
 
 #[cfg(mobile)]
@@ -536,35 +546,78 @@ async fn authorize_account(app:AppHandle,request:OAuthRequest)->Result<Account,S
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn attachment_save(app:AppHandle,id:i64,index:usize)->Result<bool,String>{let _=(app,id,index);Err("Mobile document saving is not implemented yet".into())}
+async fn attachment_save(app:AppHandle,id:i64,index:usize)->Result<bool,String>{
+    if !cfg!(target_os="android"){return Err("Native document export is currently available on Android only".into())}
+    let handle=app.clone();work(app,move|s|{
+        let (name,bytes)=s.attachment_download(id,index)?;
+        document_transfer::save_bytes(&handle,&name,&bytes)
+    }).await
+}
+#[tauri::command]
+async fn attachment_share(app:AppHandle,id:i64,index:usize)->Result<(),String>{
+    #[cfg(target_os="android")]
+    {
+        let handle=app.clone();
+        return work(app,move|s|{
+            let (name,bytes)=s.attachment_download(id,index)?;
+            document_transfer::share(&handle,&name,&bytes)
+        }).await
+    }
+    #[cfg(not(target_os="android"))]
+    {let _=(app,id,index);Err("Native attachment sharing is currently available on Android only".into())}
+}
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn import_mail_files(app:AppHandle,format:String)->Result<Option<ImportReport>,String>{let _=(app,format);Err("Mobile document import is not implemented yet".into())}
+async fn import_mail_files(app:AppHandle,format:String)->Result<Option<ImportReport>,String>{
+    if !["eml","mbox"].contains(&format.as_str()){return Err("Unsupported mail format".into())}
+    let handle=app.clone();work(app,move|s|{
+        let Some((_stage,paths))=document_transfer::choose_imports(&handle,&format,true)? else{return Ok(None)};
+        Ok(Some(s.import_mail(&paths,&format)?))
+    }).await
+}
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn export_mail_eml(app:AppHandle,id:i64)->Result<bool,String>{let _=(app,id);Err("Mobile document export is not implemented yet".into())}
+async fn export_mail_eml(app:AppHandle,id:i64)->Result<bool,String>{
+    let handle=app.clone();work(app,move|s|Ok(document_transfer::export(&handle,"message.eml",|path|s.export_eml(id,path))?.is_some())).await
+}
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn export_mail_mbox(app:AppHandle,account_id:Option<String>,folder:Option<String>)->Result<Option<usize>,String>{let _=(app,account_id,folder);Err("Mobile document export is not implemented yet".into())}
+async fn export_mail_mbox(app:AppHandle,account_id:Option<String>,folder:Option<String>)->Result<Option<usize>,String>{
+    let handle=app.clone();work(app,move|s|document_transfer::export(&handle,"mail.mbox",|path|s.export_mbox(account_id,folder,path))).await
+}
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn import_contacts_csv(app:AppHandle)->Result<Option<ImportReport>,String>{let _=app;Err("Mobile document import is not implemented yet".into())}
+async fn import_contacts_csv(app:AppHandle)->Result<Option<ImportReport>,String>{
+    let handle=app.clone();work(app,move|s|{
+        let Some((_stage,paths))=document_transfer::choose_imports(&handle,"csv",false)? else{return Ok(None)};
+        Ok(Some(s.import_contacts(&paths[0])?))
+    }).await
+}
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn export_contacts_csv(app:AppHandle)->Result<Option<usize>,String>{let _=app;Err("Mobile document export is not implemented yet".into())}
+async fn export_contacts_csv(app:AppHandle)->Result<Option<usize>,String>{
+    let handle=app.clone();work(app,move|s|document_transfer::export(&handle,"contacts.csv",|path|s.export_contacts(path))).await
+}
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn import_accounts_json(app:AppHandle)->Result<Option<ImportReport>,String>{let _=app;Err("Mobile document import is not implemented yet".into())}
+async fn import_accounts_json(app:AppHandle)->Result<Option<ImportReport>,String>{
+    let handle=app.clone();work(app,move|s|{
+        let Some((_stage,paths))=document_transfer::choose_imports(&handle,"json",false)? else{return Ok(None)};
+        Ok(Some(s.import_account_config(&paths[0])?))
+    }).await
+}
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn export_accounts_json(app:AppHandle)->Result<Option<usize>,String>{let _=app;Err("Mobile document export is not implemented yet".into())}
+async fn export_accounts_json(app:AppHandle)->Result<Option<usize>,String>{
+    let handle=app.clone();work(app,move|s|document_transfer::export(&handle,"mail-ex-accounts.json",|path|s.export_account_config(path))).await
+}
 
 #[cfg(mobile)]
 #[tauri::command]
@@ -580,11 +633,22 @@ async fn copy_storage(app:AppHandle)->Result<Option<SnapshotReport>,String>{let 
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn import_calendar_ics(app:AppHandle)->Result<Option<ImportReport>,String>{let _=app;Err("Mobile document import is not implemented yet".into())}
+async fn import_calendar_ics(app:AppHandle)->Result<Option<ImportReport>,String>{
+    let handle=app.clone();work(app,move|s|{
+        let Some((_stage,paths))=document_transfer::choose_imports(&handle,"ics",false)? else{return Ok(None)};
+        Ok(Some(s.import_calendar_file(&paths[0])?))
+    }).await
+}
 
 #[cfg(mobile)]
 #[tauri::command]
-async fn export_calendar_ics(app:AppHandle,id:String)->Result<bool,String>{let _=(app,id);Err("Mobile document export is not implemented yet".into())}
+async fn export_calendar_ics(app:AppHandle,id:String)->Result<bool,String>{
+    let handle=app.clone();work(app,move|s|Ok(document_transfer::export(&handle,"event.ics",|path|s.export_calendar_event(&id,path))?.is_some())).await
+}
 
 #[tauri::command]
 fn platform_mobile()->bool{cfg!(mobile)}
+#[tauri::command]
+fn platform_kind()->&'static str{
+    if cfg!(target_os="android"){"android"}else if cfg!(target_os="ios"){"ios"}else{"desktop"}
+}

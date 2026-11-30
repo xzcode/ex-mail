@@ -47,4 +47,7 @@ MIT.
 
 ## Mobile development
 
-Android and iOS support is in development in the same Rust/Tauri/Vue project. The shared mobile entry and handset layout are implemented; native mobile builds, device tests and releases are pending. See [Mobile roadmap and build instructions](docs/MOBILE.md).
+Android and iOS support is in development in the same Rust/Tauri/Vue project. The shared mobile entry, handset layout, native document import and Android attachment save/share and document export source are implemented; native mobile builds, device tests and releases are pending. iOS export/share and native OAuth remain pending. See [Mobile roadmap and build instructions](docs/MOBILE.md).
+
+
+The master development version is 0.1.2. A Linux DEB candidate has passed native startup checks; the latest published preview remains v0.1.1.

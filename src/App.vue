@@ -18,6 +18,9 @@ const detachedCompose=windowLabel.startsWith('compose-')
 const detachedDraftId=detachedCompose?windowLabel.slice('compose-'.length):null
 const narrowScreen=window.matchMedia('(max-width: 949px)')
 const nativeMobile=ref(false)
+const platformKind=ref<'desktop'|'android'|'ios'>('desktop')
+const nativeAndroid=computed(()=>platformKind.value==='android')
+const documentExport=computed(()=>!nativeMobile.value||nativeAndroid.value)
 const compactLayout=ref(narrowScreen.matches)
 const mobileNav=ref(false)
 function updateCompactLayout(){compactLayout.value=nativeMobile.value||narrowScreen.matches;if(!compactLayout.value)mobileNav.value=false}
@@ -534,6 +537,11 @@ async function viewAttachment(index:number){
   const id=selected.value?.id;if(id===undefined)return
   await run(async()=>{const p=await api.preview(id,index);if(selected.value?.id===id)preview.value=p})
 }
+async function shareAttachment(index:number){
+  const id=selected.value?.id;if(id===undefined||!nativeAndroid.value)return
+  if(!confirm(t('Open the Android share sheet for this attachment? The receiving app can read the selected attachment.','打开此附件的系统分享面板？接收应用可读取选中的附件。')))return
+  await run(async()=>{await api.shareAttachment(id,index);status.value=t('Share sheet opened.','已打开系统分享面板。')})
+}
 async function downloadAttachment(index:number){
   const id=selected.value?.id;if(id===undefined)return
   await run(async()=>{if(await api.download(id,index))status.value=t('Attachment saved.','附件已保存。')})
@@ -626,7 +634,7 @@ onMounted(async()=>{
   window.addEventListener('storage',preferenceChanged)
   window.addEventListener('keydown',keyboard)
   try{
-    nativeMobile.value=await api.platformMobile();updateCompactLayout()
+    platformKind.value=await api.platformKind();nativeMobile.value=platformKind.value!=='desktop';updateCompactLayout()
     await refreshAccounts();await refreshOrganizer()
     if(detachedCompose&&detachedDraftId){
       const item=await api.draft(detachedDraftId)
@@ -737,7 +745,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
         <button :disabled="busy" @click="refreshFolderList(currentAccount!.id)">{{t('Refresh folders','刷新文件夹')}}</button>
       </div>
       <div class="toolbar">
-        <template v-if="mode!=='drafts'&&mode!=='outbox'"><button v-if="currentAccount?.auth_kind!=='local'" @click="sync()" :disabled="busy||currentFolder?.available===false">↻ {{t('Sync','同步')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="sync(true)" :disabled="busy">{{t('Sync all folders','同步全部文件夹')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="testAccount" :disabled="busy">{{t('Test','测试')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="editAccount" :disabled="busy">{{t('Edit account','编辑账号')}}</button><button v-if="!nativeMobile&&currentAccount&&currentAccount.auth_kind!=='password'&&currentAccount.auth_kind!=='local'&&currentAccount.auth_kind!=='pop3'" @click="startOAuth(currentAccount)" :disabled="busy">{{t('Reauthorize','重新授权')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" class="danger-text" @click="remove" :disabled="busy">{{t('Remove','移除')}}</button><button v-if="!nativeMobile" :disabled="busy" @click="exportFolder">{{t('Export folder / scope (MBOX)','导出文件夹／范围 (MBOX)')}}</button></template>
+        <template v-if="mode!=='drafts'&&mode!=='outbox'"><button v-if="currentAccount?.auth_kind!=='local'" @click="sync()" :disabled="busy||currentFolder?.available===false">↻ {{t('Sync','同步')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="sync(true)" :disabled="busy">{{t('Sync all folders','同步全部文件夹')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="testAccount" :disabled="busy">{{t('Test','测试')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="editAccount" :disabled="busy">{{t('Edit account','编辑账号')}}</button><button v-if="!nativeMobile&&currentAccount&&currentAccount.auth_kind!=='password'&&currentAccount.auth_kind!=='local'&&currentAccount.auth_kind!=='pop3'" @click="startOAuth(currentAccount)" :disabled="busy">{{t('Reauthorize','重新授权')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" class="danger-text" @click="remove" :disabled="busy">{{t('Remove','移除')}}</button><button v-if="documentExport" :disabled="busy" @click="exportFolder">{{t('Export folder / scope (MBOX)','导出文件夹／范围 (MBOX)')}}</button></template>
         <template v-else-if="mode==='outbox'"><button :disabled="busy" @click="run(refreshOutbox)">↻ {{t('Refresh','刷新')}}</button><button @click="compose">{{t('New message','写邮件')}}</button></template>
         <button v-else @click="compose">{{t('New draft','新建草稿')}}</button>
       </div></div>
@@ -793,7 +801,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
       <template v-if="selected">
         <div v-if="compactLayout" class="mobile-reader-back"><button @click="backToList">‹ {{t('Messages','返回邮件列表')}}</button></div>
         <div class="reader-toolbar">
-          <button @click="reply('reply')" :disabled="busy||!sendingAccounts.length">{{t('Reply','回复')}}</button><button @click="reply('reply_all')" :disabled="busy||!sendingAccounts.length">{{t('Reply all','回复全部')}}</button><button @click="reply('forward')" :disabled="busy||!sendingAccounts.length">{{t('Forward','转发')}}</button><button v-if="!compactLayout" @click="detachReader(selected)" :disabled="busy">{{t('Open window','独立窗口')}}</button><button v-if="!nativeMobile" @click="exportSelected" :disabled="busy">{{t('Export EML','导出 EML')}}</button><button v-if="owner(selected.account_id)?.auth_kind==='local'" class="danger-text" @click="deleteLocal" :disabled="busy">{{t('Delete local mail','删除本地邮件')}}</button>
+          <button @click="reply('reply')" :disabled="busy||!sendingAccounts.length">{{t('Reply','回复')}}</button><button @click="reply('reply_all')" :disabled="busy||!sendingAccounts.length">{{t('Reply all','回复全部')}}</button><button @click="reply('forward')" :disabled="busy||!sendingAccounts.length">{{t('Forward','转发')}}</button><button v-if="!compactLayout" @click="detachReader(selected)" :disabled="busy">{{t('Open window','独立窗口')}}</button><button v-if="documentExport" @click="exportSelected" :disabled="busy">{{t('Export EML','导出 EML')}}</button><button v-if="owner(selected.account_id)?.auth_kind==='local'" class="danger-text" @click="deleteLocal" :disabled="busy">{{t('Delete local mail','删除本地邮件')}}</button>
           <button @click="toggleStar" :disabled="busy">{{selected.starred?t('Unstar','取消星标'):t('Star','星标')}}</button><button @click="toggleSeen" :disabled="busy">{{selected.seen?t('Mark unread','标为未读'):t('Mark read','标为已读')}}</button>
           <button v-if="archiveFolder" @click="moveTo(archiveFolder.name)" :disabled="busy">{{t('Archive','归档')}}</button><button v-if="trashFolder" class="danger-text" @click="moveTo(trashFolder.name)" :disabled="busy">{{t('Move to trash','移至废纸篓')}}</button>
           <div v-if="selectedFolders.length" class="move-control"><select v-model="destination" :disabled="busy" :aria-label="t('Destination folder','目标文件夹')"><option value="">{{t('Choose folder','选择文件夹')}}</option><option v-for="f in selectedFolders" :key="f.name" :value="f.name">{{folderLabel(f)}}</option></select><button @click="moveTo(destination)" :disabled="busy||!destination">{{t('Move','移动')}}</button></div>
@@ -818,7 +826,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
             <div class="attachment-title">{{t('Attachments','附件')}} ({{selected.attachments.length}})</div>
             <div class="attachment-row" v-for="a in selected.attachments" :key="a.index">
               <span class="attachment-icon">▤</span><div class="attachment-name"><strong>{{a.name}}</strong><small>{{fileSize(a.size)}} · {{a.media_type}}</small></div>
-              <button v-if="a.previewable" @click="viewAttachment(a.index)" :disabled="busy">{{t('Preview','预览')}}</button><button v-if="!nativeMobile" @click="downloadAttachment(a.index)" :disabled="busy">{{t('Save…','另存为…')}}</button>
+              <button v-if="a.previewable" @click="viewAttachment(a.index)" :disabled="busy">{{t('Preview','预览')}}</button><button v-if="documentExport" @click="downloadAttachment(a.index)" :disabled="busy">{{t('Save…','另存为…')}}</button><button v-if="nativeAndroid" @click="shareAttachment(a.index)" :disabled="busy">{{t('Share…','分享…')}}</button>
             </div>
           </div>
           <div v-if="preview" class="attachment-preview"><div class="preview-heading"><strong>{{preview.name}}</strong><button @click="preview=null">×</button></div><pre v-if="preview.media_type==='text/plain'" class="body">{{preview.data}}</pre><img v-else-if="['image/png','image/jpeg','image/gif','image/webp'].includes(preview.media_type)" :src="'data:'+preview.media_type+';base64,'+preview.data" :alt="preview.name"></div>
@@ -847,7 +855,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
       <label>{{t('Incoming protocol','收件协议')}}<select v-model="incomingProtocol" :disabled="!!editId" @change="changeIncoming"><option value="imap">IMAP TLS</option><option value="pop3">POP3 TLS</option></select></label>
       <p v-if="incomingProtocol==='pop3'" class="hint">{{t('POP3 downloads inbox mail and keeps server copies. Read/star flags and optional Sent copy are local.','POP3 下载收件箱并保留服务器副本，已读、星标及可选已发送副本仅保存在本地。')}}</p>
       <label v-if="!editId&&incomingProtocol==='imap'">{{t('Provider','服务商')}}<select v-model="preset" @change="applyPreset"><option value="custom">{{t('Custom IMAP / SMTP','自定义 IMAP / SMTP')}}</option><option value="qq">QQ Mail</option><option value="net163">163 Mail</option><option value="net126">126 Mail</option><option value="icloud">iCloud Mail</option><option value="gmail">Gmail (app password)</option></select></label>
-      <p v-if="nativeMobile" class="hint">{{t('Mobile preview supports password / app-password accounts. OAuth, system file transfers and background delivery are not yet verified.','移动端预览支持密码／应用专用密码账号；OAuth、系统文件交换和后台投递尚未验收。')}}</p>
+      <p v-if="nativeMobile" class="hint">{{t('Mobile preview supports password / app-password accounts. Native document import and Android export/share are in development; OAuth and background delivery require device validation.','移动端预览支持密码／应用专用密码账号；原生导入及 Android 导出、分享仍在开发验收，OAuth 与后台投递需要真机验证。')}}</p>
       <p class="hint">{{editId?t('Leave password blank to keep it. To change the incoming mailbox identity, add a new account.','密码留空则保留原凭据。若需更改收件账号身份，请添加新账号。'):t('Use the provider’s app password or authorization code where required. Google and Microsoft OAuth use the separate sign-in flow.','按服务商要求使用应用专用密码或授权码。Google 和 Microsoft 使用单独的 OAuth 登录入口。')}}</p>
       <label>{{t('Display name','显示名称')}}<input v-model="form.name"></label>
       <label>{{t('Email address','邮箱地址')}}<input v-model="form.email" type="email" required :disabled="!!editId"></label>
@@ -947,8 +955,8 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
       </div>
     </section>
   </div>
-  <CalendarPanel v-if="calendarPanel" :mobile="nativeMobile" :zh="zh" :accounts="accounts" :contacts="contacts" @close="calendarPanel=false" @compose="calendarPanel=false;handleCompose($event)"/>
-  <DataPanel v-if="dataPanel" :mobile="nativeMobile" :zh="zh" :accounts="accounts" @close="dataPanel=false" @changed="dataChanged"/>
+  <CalendarPanel v-if="calendarPanel" :mobile="nativeMobile" :document-export="documentExport" :zh="zh" :accounts="accounts" :contacts="contacts" @close="calendarPanel=false" @compose="calendarPanel=false;handleCompose($event)"/>
+  <DataPanel v-if="dataPanel" :mobile="nativeMobile" :document-export="documentExport" :zh="zh" :accounts="accounts" @close="dataPanel=false" @changed="dataChanged"/>
   <OrganizerPanel v-if="organizerTab" :initial-tab="organizerTab" :zh="zh" :accounts="accounts" :search-seed="searchSeed" @close="organizerTab=null" @changed="organizerChanged" @use-search="useSavedSearch"/>
 </div>
 </template>

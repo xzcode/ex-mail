@@ -1,6 +1,6 @@
 [package]
 name = "mail-ex"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 
 [lib]
@@ -16,6 +16,7 @@ mail-ex-core = { path = "../core" }
 anyhow = "1"
 
 tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2.7.1"
 
 
 serde_json = "1"
