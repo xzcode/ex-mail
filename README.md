@@ -6,15 +6,15 @@ Local-first, open-source desktop email client for Windows, macOS and Linux.
 
 ## Downloads
 
-[v0.1.0 Preview](https://github.com/xzcode/mail-ex/releases/tag/v0.1.0) is the first public pre-release.
+[v0.1.1 Preview](https://github.com/xzcode/mail-ex/releases/tag/v0.1.1) is the latest Linux maintenance preview. The previous [v0.1.0 Preview](https://github.com/xzcode/mail-ex/releases/tag/v0.1.0) remains available.
 
 | Platform | Installer | Verification |
 | --- | --- | --- |
-| Windows x64 | [EXE](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/Mail-EX-0.1.0-windows-x64.exe) | Native CI build and core tests |
-| Linux x86-64 | [DEB](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/Mail-EX-0.1.0-linux-x86_64.deb) | Optimized native build, extracted-package startup and IPC |
+| Windows x64 (0.1.0) | [EXE](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/Mail-EX-0.1.0-windows-x64.exe) | Native CI build and core tests |
+| Linux x86-64 (0.1.1) | [DEB](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/Mail-EX-0.1.1-linux-x86_64.deb) | Native build, extracted-package startup and IPC; draft-close regression verified |
 | macOS ARM64 / Intel | Pending | Final DMG verification required |
 
-[SHA-256 checksums](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/SHA256SUMS.txt) · [Build manifest](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/build-manifest.json)
+[0.1.1 SHA-256 checksums](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/SHA256SUMS.txt) · [0.1.1 Build manifest](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/build-manifest.json)
 
 This is a preview, not a production stability or actual mail-provider compatibility guarantee. Use a test mailbox first. Windows installer is not Authenticode-signed. Linux requires the declared GTK/WebKitGTK and TLS runtime dependencies.
 

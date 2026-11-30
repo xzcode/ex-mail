@@ -25,3 +25,10 @@ Tokyo workspace: /app/agent/mail-ex-validation, m9-native-work and m9-native-tar
 ## v0.1.1 release preparation — 2026-11-29
 
 All three explicit dirty-close options passed native Linux UI/SQLite regression for `d7e743c`; main quit passed. Exact log: `/app/agent/mail-ex-validation/m9-close-confirm-verified.log`. Desktop version bumped to 0.1.1; core version unchanged. Rebuild and bundle the exact versioned commit, check DEB metadata/ELF dependencies and run extracted package smoke before uploading. Use `release/v0.1.1` for the corrected manual desktop workflow; keep v0.1.0 artifacts unchanged. Linux is the first candidate; Windows/macOS remain unverified for the patch. No v0.1.1 publication is implied by the version bump.
+
+## v0.1.1 Linux preview publication — 2026-11-30
+
+- Published pre-release https://github.com/xzcode/mail-ex/releases/tag/v0.1.1 (release ID 462778302); tag resolved to exact commit `9da3b22a8c31d92bdbd7b865fdbfd0cd003f5162`. Old v0.1.0 assets unchanged.
+- `Mail-EX-0.1.1-linux-x86_64.deb`: 8,847,094 bytes; SHA-256 `6b6014708550263daaff86ce8ece768eea1aaee0abb9697be9c74654b1ea7fce`. Uploaded alongside SHA256SUMS.txt and build-manifest.json. Asset names, byte counts and available digests checked before publication.
+- Build: locked offline optimized native Rust compilation (2m29s), TypeScript and Vite, Tauri DEB bundling. Exact tracked source hashes checked. Package metadata mail-ex/0.1.1/amd64; dynamic libraries resolved in Debian build environment. Non-root, network-isolated extracted binary Xvfb startup reported MAIL_EX_RELEASE_FRONTEND_READY and passed IPC smoke. AT-SPI bus warning in isolated test environment; no functional startup failure. Log: `/app/agent/mail-ex-validation/m9-v011-verify.log`.
+- Draft-close regression previously passed on same app code before version-only bump. No real provider login/send or full target-machine install/runtime test claimed. Windows/macOS 0.1.1 remain pending. Use existing manual workflow on `release/v0.1.1` for desktop builds, verify exact source and assets before adding; do not overwrite or relabel old binaries. Prior automatic macOS dispatch restriction remains.

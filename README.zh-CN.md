@@ -6,15 +6,15 @@
 
 ## 下载
 
-[Mail EX v0.1.0 预览版](https://github.com/xzcode/mail-ex/releases/tag/v0.1.0) 已公开发布。
+[Mail EX v0.1.1 修复预览版](https://github.com/xzcode/mail-ex/releases/tag/v0.1.1) 已发布 Linux 安装包；[v0.1.0 预览版](https://github.com/xzcode/mail-ex/releases/tag/v0.1.0) 仍可下载。
 
 | 平台 | 安装包 | 验证情况 |
 | --- | --- | --- |
-| Windows x64 | [EXE](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/Mail-EX-0.1.0-windows-x64.exe) | 原生 CI 构建、核心测试通过 |
-| Linux x86-64 | [DEB](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/Mail-EX-0.1.0-linux-x86_64.deb) | 优化编译、解包启动及 IPC 检查通过 |
+| Windows x64（0.1.0） | [EXE](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/Mail-EX-0.1.0-windows-x64.exe) | 原生 CI 构建、核心测试通过 |
+| Linux x86-64（0.1.1） | [DEB](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/Mail-EX-0.1.1-linux-x86_64.deb) | 优化编译、解包启动、IPC 和草稿关闭回归通过 |
 | macOS ARM64 / Intel | 待补充 | DMG 最终签名验收未完成 |
 
-[SHA-256 校验文件](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/SHA256SUMS.txt) · [构建清单](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/build-manifest.json)
+[0.1.1 SHA-256 校验文件](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/SHA256SUMS.txt) · [0.1.1 构建清单](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/build-manifest.json)
 
 本版本为预览版，建议先使用测试邮箱。Windows 安装包没有 Authenticode 正式签名。
 
