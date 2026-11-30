@@ -10,7 +10,7 @@ const ARCHIVE_FOLDER:&str="Imported";
 const DB:&str="mail.sqlite3";
 const KEY:&str="vault.key";
 const MANIFEST:&str="mail-ex-backup.json";
-const SCHEMA:i64=9;
+const SCHEMA:i64=10;
 
 pub(crate) fn migrate(db:&Connection)->Result<()>{
     db.execute_batch("ALTER TABLE messages ADD COLUMN import_hash TEXT;
@@ -220,6 +220,7 @@ impl Store{
         let tx=self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let result=tx.query_row("SELECT count(*),coalesce(sum(length(raw)),0) FROM messages WHERE account_id IN (SELECT id FROM accounts WHERE auth_kind NOT IN ('local','pop3')) AND (?1 IS NULL OR account_id=?1) AND (?2 IS NULL OR timestamp<?2)",params![account_id,before],|r|Ok(CacheReport{messages:r.get(0)?,raw_bytes:r.get(1)?}))?;
         tx.execute("DELETE FROM messages WHERE account_id IN (SELECT id FROM accounts WHERE auth_kind NOT IN ('local','pop3')) AND (?1 IS NULL OR account_id=?1) AND (?2 IS NULL OR timestamp<?2)",params![account_id,before])?;
+        tx.execute("DELETE FROM imap_sync_state WHERE (?1 IS NULL OR account_id=?1)",params![account_id])?;
         tx.commit()?;Ok(result)
     }
     pub fn optimize_storage(&self)->Result<()>{
@@ -236,6 +237,7 @@ impl Store{
             #[cfg(unix)]{use std::os::unix::fs::PermissionsExt;fs::set_permissions(&destination,fs::Permissions::from_mode(0o600))?;}
             let snapshot=Connection::open(&destination)?;
             let suspended_sends=suspend_outbox(&snapshot)?;
+            snapshot.execute("DELETE FROM imap_sync_state",[])?;
             snapshot.execute_batch("PRAGMA journal_mode=DELETE;")?;
             check_snapshot(&snapshot,&schema_signature(&self.db)?,SCHEMA)?;
             verify_vault(&snapshot,&self.key)?;
@@ -256,7 +258,7 @@ impl Store{
     }
     pub fn restore_backup(&self,source:&Path,parent:&Path)->Result<SnapshotReport>{
         let manifest:Manifest=serde_json::from_reader(BufReader::new(File::open(source.join(MANIFEST))?))?;
-        if manifest.format!="mail-ex-backup"||manifest.version!=1||![8,SCHEMA].contains(&manifest.schema){bail!("Unsupported backup format or schema")}
+        if manifest.format!="mail-ex-backup"||manifest.version!=1||![8,9,SCHEMA].contains(&manifest.schema){bail!("Unsupported backup format or schema")}
         let path=private_dir(parent,"mail-ex-data")?;
         let result=(||->Result<SnapshotReport>{
             for file in [DB,KEY]{copy_private(&source.join(file),&path.join(file))?;}
@@ -276,7 +278,9 @@ impl Store{
             db.execute_batch("PRAGMA foreign_keys=ON;")?;
             super::migrate_schema(&mut db,SCHEMA)?;
             check_snapshot(&db,&schema_signature(&self.db)?,SCHEMA)?;
-            let suspended_sends=suspend_outbox(&db)?;db.execute_batch("PRAGMA journal_mode=DELETE;")?;drop(db);
+            let suspended_sends=suspend_outbox(&db)?;
+            db.execute("DELETE FROM imap_sync_state",[])?;
+            db.execute_batch("PRAGMA journal_mode=DELETE;")?;drop(db);
             Ok(SnapshotReport{directory:path.to_string_lossy().into_owned(),suspended_sends})
         })();
         if result.is_err(){let _=fs::remove_dir_all(&path);}
@@ -336,6 +340,24 @@ mod tests{
         assert_eq!(found.len(),1);assert_eq!(found[0].attachment_count,1);
         assert_eq!(hash_file(&source.join(DB)).unwrap(),manifest.db_sha256);
         assert!(current.accounts().unwrap().is_empty());
+    }
+    #[test]fn restore_v9_backup_into_v10(){
+        let tmp=tempfile::tempdir().unwrap();let source=tmp.path().join("v9");
+        fs::create_dir(&source).unwrap();
+        let mut db=Connection::open(source.join(DB)).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        super::super::migrate_schema(&mut db,9).unwrap();
+        let key=super::super::load_key(&source).unwrap();
+        let mut old=Store{db,key,dir:source.clone()};let a=old.add_account(input()).unwrap();drop(old);
+        let manifest=Manifest{format:"mail-ex-backup".into(),version:1,schema:9,db_sha256:hash_file(&source.join(DB)).unwrap(),key_sha256:hash_file(&source.join(KEY)).unwrap()};
+        fs::write(source.join(MANIFEST),serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let current=Store::open(&tmp.path().join("current")).unwrap();
+        let report=current.restore_backup(&source,tmp.path()).unwrap();
+        let restored=Store::open(Path::new(&report.directory)).unwrap();
+        assert_eq!(restored.password(&a.id).unwrap(),"fixture-secret");
+        assert_eq!(restored.db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),10);
+        assert_eq!(restored.db.query_row("SELECT count(*) FROM imap_sync_state",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(hash_file(&source.join(DB)).unwrap(),manifest.db_sha256);
     }
     #[test]fn snapshot_restore_and_queue_safety(){
         let tmp=tempfile::tempdir().unwrap();let mut s=Store::open(&tmp.path().join("live")).unwrap();let a=s.add_account(input()).unwrap();

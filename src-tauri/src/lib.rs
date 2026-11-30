@@ -79,10 +79,38 @@ async fn update_account(app:AppHandle,id:String,account:NewAccount)->Result<Acco
 async fn remove_account(app:AppHandle,id:String)->Result<(),String>{work(app,move|s|s.remove_account(&id)).await}
 #[tauri::command]
 async fn list_folders(app:AppHandle)->Result<Vec<Folder>,String>{work(app,|s|s.folders()).await}
+// Folder operations share the active-account gate with sync.
+fn folder_guard(app:&AppHandle,id:&str)->Result<SyncGuard,String>{
+    let state=app.state::<SyncJobs>();
+    let mut jobs=state.0.lock().map_err(|_|"Sync state unavailable".to_string())?;
+    if jobs.contains_key(id){return Err("This mailbox already has an active operation".into())}
+    jobs.insert(id.into(),Arc::new(AtomicBool::new(false)));
+    Ok(SyncGuard{app:app.clone(),id:id.into()})
+}
+#[tauri::command]
+async fn refresh_folders(app:AppHandle,id:String)->Result<(),String>{
+    let guard=folder_guard(&app,&id)?;
+    work(app,move|s|{let _guard=guard;s.refresh_folders(&id)}).await
+}
+#[tauri::command]
+async fn create_folder(app:AppHandle,id:String,parent:Option<String>,name:String)->Result<mail_ex_core::FolderChange,String>{
+    let guard=folder_guard(&app,&id)?;
+    work(app,move|s|{let _guard=guard;s.create_folder(&id,parent.as_deref(),&name)}).await
+}
+#[tauri::command]
+async fn rename_folder(app:AppHandle,id:String,source:String,name:String)->Result<mail_ex_core::FolderChange,String>{
+    let guard=folder_guard(&app,&id)?;
+    work(app,move|s|{let _guard=guard;s.rename_folder(&id,&source,&name)}).await
+}
+#[tauri::command]
+async fn delete_folder(app:AppHandle,id:String,source:String)->Result<mail_ex_core::FolderChange,String>{
+    let guard=folder_guard(&app,&id)?;
+    work(app,move|s|{let _guard=guard;s.delete_folder(&id,&source)}).await
+}
 #[tauri::command]
 async fn test_account(app:AppHandle,id:String)->Result<String,String>{work(app,move|s|s.test_account(&id)).await}
 #[tauri::command]
-async fn sync_account(app:AppHandle,id:String,folder:Option<String>,all_folders:bool)->Result<SyncReport,String>{
+async fn sync_account(app:AppHandle,id:String,folder:Option<String>,all_folders:bool,quick:Option<bool>)->Result<SyncReport,String>{
     let cancel=Arc::new(AtomicBool::new(false));
     {
         let state=app.state::<SyncJobs>();
@@ -94,7 +122,7 @@ async fn sync_account(app:AppHandle,id:String,folder:Option<String>,all_folders:
     let handle=app.clone();
     work(app,move|s|{
         let _guard=guard;
-        let result=s.sync_account_controlled(&id,folder,all_folders,|progress|{
+        let result=s.sync_account_mode(&id,folder,all_folders,quick.unwrap_or(false),|progress|{
             let _=handle.emit_to("main","sync-progress",(&id,&progress));
             !cancel.load(Ordering::Acquire)
         })?;
@@ -413,7 +441,7 @@ pub fn run(){
             std::thread::sleep(std::time::Duration::from_secs(5));
         });
         Ok(())
-    }).invoke_handler(tauri::generate_handler![list_accounts,add_account,authorize_account,cancel_oauth,update_account,remove_account,list_folders,test_account,sync_account,cancel_sync,platform_mobile,list_messages,list_conversation,get_message,set_seen,set_starred,move_message,batch_messages,list_drafts,get_draft,save_draft,delete_draft,compose_from,attachment_preview,attachment_save,send_mail,list_contacts,save_contact,delete_contact,list_templates,save_template,delete_template,list_saved_searches,save_search,delete_search,list_rules,save_rule,delete_rule,preview_rule,apply_rule,list_labels,message_labels,list_outbox,enqueue_mail,dispatch_outbox,cancel_outbox,mark_interrupted_outbox,copy_outbox,delete_outbox,storage_stats,pending_storage,import_mail_files,export_mail_eml,export_mail_mbox,delete_local_mail,import_contacts_csv,export_contacts_csv,import_accounts_json,export_accounts_json,cache_preview,clear_cache,optimize_storage,create_backup,restore_backup,copy_storage,add_pop_account,list_calendar_events,save_calendar_event,delete_calendar_event,list_calendar_sources,add_calendar_source,remove_calendar_source,sync_calendar,import_calendar_ics,export_calendar_ics,message_invitations,add_invitation,invitation_reply,meeting_invitation,notification_enabled,set_notifications,windows::open_compose_window,windows::close_compose_window,windows::open_reader_window,windows::reader_snapshot,windows::frontend_ready,lifecycle::tray_available,lifecycle::hide_main_to_tray,lifecycle::quit_desktop]).run(tauri::generate_context!()).expect("Mail EX desktop startup failed");
+    }).invoke_handler(tauri::generate_handler![list_accounts,add_account,authorize_account,cancel_oauth,update_account,remove_account,list_folders,refresh_folders,create_folder,rename_folder,delete_folder,test_account,sync_account,cancel_sync,platform_mobile,list_messages,list_conversation,get_message,set_seen,set_starred,move_message,batch_messages,list_drafts,get_draft,save_draft,delete_draft,compose_from,attachment_preview,attachment_save,send_mail,list_contacts,save_contact,delete_contact,list_templates,save_template,delete_template,list_saved_searches,save_search,delete_search,list_rules,save_rule,delete_rule,preview_rule,apply_rule,list_labels,message_labels,list_outbox,enqueue_mail,dispatch_outbox,cancel_outbox,mark_interrupted_outbox,copy_outbox,delete_outbox,storage_stats,pending_storage,import_mail_files,export_mail_eml,export_mail_mbox,delete_local_mail,import_contacts_csv,export_contacts_csv,import_accounts_json,export_accounts_json,cache_preview,clear_cache,optimize_storage,create_backup,restore_backup,copy_storage,add_pop_account,list_calendar_events,save_calendar_event,delete_calendar_event,list_calendar_sources,add_calendar_source,remove_calendar_source,sync_calendar,import_calendar_ics,export_calendar_ics,message_invitations,add_invitation,invitation_reply,meeting_invitation,notification_enabled,set_notifications,windows::open_compose_window,windows::close_compose_window,windows::open_reader_window,windows::reader_snapshot,windows::frontend_ready,lifecycle::tray_available,lifecycle::hide_main_to_tray,lifecycle::quit_desktop]).run(tauri::generate_context!()).expect("Mail EX desktop startup failed");
 }
 
 #[cfg(mobile)]

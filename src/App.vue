@@ -77,6 +77,36 @@ const accountId=ref<string|null>(null), mode=ref<View>('inbox'), folderName=ref(
 const query=ref(''), offset=ref(0), more=ref(false), destination=ref('')
 const status=ref(''), error=ref(''), busy=ref(false), loading=ref(false)
 const dialog=ref<'account'|'compose'|'oauth'|null>(null), editId=ref<string|null>(null), draftId=ref<string|null>(null)
+const folderDialog=ref<'create'|'child'|'rename'|'delete'|null>(null)
+const folderAccount=ref<string|null>(null),folderSource=ref<Folder|null>(null),folderInput=ref('')
+const folderActionTitle=computed(()=>folderDialog.value==='rename'?t('Rename folder','重命名文件夹'):folderDialog.value==='delete'?t('Delete empty folder','删除空文件夹'):folderDialog.value==='child'?t('New subfolder','新建子文件夹'):t('New folder','新建文件夹'))
+function isImap(a:Account|undefined){return !!a&&!['pop3','local'].includes(a.auth_kind)}
+function showFolderDialog(action:'create'|'child'|'rename'|'delete',id:string,source:Folder|null=null){
+  if(busy.value||!isImap(accounts.value.find(a=>a.id===id)))return
+  folderAccount.value=id;folderSource.value=source;folderInput.value='';folderDialog.value=action;error.value=''
+}
+async function refreshFolderList(id:string){
+  await run(async()=>{await api.refreshFolders(id);await refreshAccounts();status.value=t('Folder list refreshed.','文件夹列表已刷新。')})
+}
+async function submitFolder(){
+  const action=folderDialog.value,id=folderAccount.value,source=folderSource.value,name=folderInput.value.trim()
+  if(!id||!action||action!=='delete'&&!name||action!=='create'&&!source)return
+  await run(async()=>{
+    const result=action==='create'||action==='child'?await api.createFolder(id,action==='child'?source!.name:null,name):
+      action==='rename'?await api.renameFolder(id,source!.name,name):await api.deleteFolder(id,source!.name)
+    // Remote acceptance is final even if the subsequent local listing refresh fails.
+    folderDialog.value=null
+    status.value=action==='delete'?t('Server folder deleted.','服务器文件夹已删除。'):action==='rename'?t('Server folder renamed.','服务器文件夹已重命名。'):t('Server folder created.','服务器文件夹已创建。')
+    if(result.warning)error.value=result.warning
+    try{
+      await refreshAccounts()
+      if(result.folder&&folders.value.some(f=>f.account_id===id&&f.name===result.folder&&f.available)){
+        if(!expanded.value.includes(id))expanded.value.push(id)
+        view(id,'folder',result.folder)
+      }else if(action==='delete'&&accountId.value===id&&folderName.value===source?.name)view(id,'folder')
+    }catch(e){error.value=[result.warning,t('Refresh the folder list before further changes.','请刷新文件夹列表后再继续操作。'),errorText(e)].filter(Boolean).join(' · ')}
+  })
+}
 const closePrompt=ref<'compose'|'quit'|null>(null)
 const preset=ref('custom')
 const oauthForm=ref<OAuthRequest>({provider:'google',client_id:'',desktop_client_secret:'',email:'',name:'',color:'#507ed8',account_id:null})
@@ -346,7 +376,7 @@ async function sync(all=false,automatic=false){await run(async()=>{
   const active=currentAccount.value,targets=(automatic?sendingAccounts.value:active?[active]:sendingAccounts.value).filter(a=>a.auth_kind!=='local')
   if(!targets.length){if(!automatic&&active?.auth_kind!=='local')newAccount();return}
   const targetFolder=!automatic&&mode.value==='folder'?folderName.value:null
-  let total=0,count=0,cancelled=false;const failures:string[]=[]
+  let total=0,count=0,incremental=0,cancelled=false;const failures:string[]=[]
   syncCancelRequested.value=false
   try{
     for(const a of targets){
@@ -354,14 +384,14 @@ async function sync(all=false,automatic=false){await run(async()=>{
       syncingAccount.value=a.id;syncProgress.value=null
       status.value=t('Syncing ','正在同步 ')+a.name
       try{
-        const result=await api.sync(a.id,targetFolder,all);total+=result.added;count+=result.folders
+        const result=await api.sync(a.id,targetFolder,all,automatic);total+=result.added;count+=result.folders;incremental+=result.incremental_folders
         if(result.cancelled||syncCancelRequested.value){cancelled=true;break}
       }catch(e){failures.push(a.name+': '+errorText(e))}
     }
   }finally{syncingAccount.value=null;syncProgress.value=null;cancelled=cancelled||syncCancelRequested.value;syncCancelRequested.value=false}
   lastAuto=Date.now()
   await refreshAccounts();await load(true,true)
-  status.value=(cancelled?t('Sync stopped. ','同步已停止。'):'')+t('Synced folders: ','已同步文件夹：')+count+' · '+t('New cached messages: ','新增缓存邮件：')+total
+  status.value=(cancelled?t('Sync stopped. ','同步已停止。'):'')+t('Synced folders: ','已同步文件夹：')+count+' · '+t('New cached messages: ','新增缓存邮件：')+total+(incremental?' · '+t('Incremental folders: ','增量文件夹：')+incremental:'')
   if(failures.length)error.value=failures.join('\n')
 })}
 async function remove(){const a=currentAccount.value;if(!a||!confirm(t('Remove this account and its local cache? Server mail is not deleted.','移除此账号及本地缓存？不会删除服务器邮件。')))return;await run(async()=>{await api.remove(a.id);await refreshAccounts();await refreshDrafts();await refreshOrganizer();await refreshOutbox();view(null)})}
@@ -527,7 +557,7 @@ async function requestDesktopClose(forceQuit=false,confirmed=false){
     return
   }
   if(busy.value||loading.value){error.value=t('Wait for the active operation before quitting.','当前操作尚未完成，请完成后退出。');return}
-  if(organizerTab.value||dataPanel.value||calendarPanel.value||dialog.value==='account'||dialog.value==='oauth'){
+  if(folderDialog.value||organizerTab.value||dataPanel.value||calendarPanel.value||dialog.value==='account'||dialog.value==='oauth'){
     error.value=t('Close the current management or account dialog before quitting.','请先关闭当前管理或账号窗口再退出。');return
   }
   if(dialog.value==='compose'&&dirty.value&&!confirmed){closePrompt.value='quit';return}
@@ -581,7 +611,7 @@ onMounted(async()=>{
       unlistenOutbox=await listen<string>('outbox-changed',()=>{void refreshOutbox().catch(e=>{error.value=errorText(e)})})
       unlistenDrafts=await listen('drafts-changed',()=>{void refreshDrafts().catch(e=>{error.value=errorText(e)})})
       unlistenReminder=await listen<number>('calendar-reminder',e=>{status.value=t('Calendar reminders: ','日程提醒：')+e.payload})
-      timer=window.setInterval(()=>{if(autoMinutes.value>0&&!busy.value&&!loading.value&&!dialog.value&&!organizerTab.value&&!dataPanel.value&&!calendarPanel.value&&!settingsPanel.value&&Date.now()-lastAuto>=autoMinutes.value*60000)void sync(false,true)},15000)
+      timer=window.setInterval(()=>{if(autoMinutes.value>0&&!busy.value&&!loading.value&&!dialog.value&&!folderDialog.value&&!organizerTab.value&&!dataPanel.value&&!calendarPanel.value&&!settingsPanel.value&&Date.now()-lastAuto>=autoMinutes.value*60000)void sync(false,true)},15000)
     }
     await api.frontendReady()
   }catch(e){error.value=errorText(e);if(detachedCompose)startupError.value=error.value}
@@ -623,6 +653,10 @@ onUnmounted(()=>{narrowScreen.removeEventListener('change',updateCompactLayout);
           <button class="nav-row account" :class="{active:accountId===a.id&&mode==='folder'&&folderName===(a.auth_kind==='local'?'Imported':'INBOX')}" @click="view(a.id,'folder',a.auth_kind==='local'?'Imported':'INBOX')"><span class="dot" :style="{background:a.color}"></span><span class="account-text">{{a.auth_kind==='local'?t('Local archive','本地归档'):a.name}}<small>{{a.auth_kind==='local'?t('Offline mail','离线邮件'):a.email}}</small></span></button>
         </div>
         <template v-if="expanded.includes(a.id)">
+          <div v-if="isImap(a)" class="folder-actions">
+            <button :disabled="busy" @click="showFolderDialog('create',a.id)">{{t('+ Folder','＋ 文件夹')}}</button>
+            <button :disabled="busy" @click="refreshFolderList(a.id)">{{t('Refresh','刷新')}}</button>
+          </div>
           <button v-for="f in folders.filter(f=>f.account_id===a.id)" :key="f.name" class="nav-row folder-row" :class="{active:accountId===a.id&&mode==='folder'&&folderName===f.name,unavailable:!f.available}" @click="view(a.id,'folder',f.name)" :title="f.available?f.label:t('Unavailable on server; cached mail retained','服务器文件夹不可用，已保留缓存')"><span class="folder-symbol">{{f.kind==='inbox'?'▤':f.kind==='sent'?'↗':f.kind==='drafts'?'✎':f.kind==='trash'?'♧':f.kind==='archive'?'▣':'▱'}}</span><span class="nav-label">{{folderLabel(f)}}</span><small v-if="f.unread" class="count">{{f.unread}}</small></button>
         </template>
       </div>
@@ -634,7 +668,17 @@ onUnmounted(()=>{narrowScreen.removeEventListener('change',updateCompactLayout);
     </aside>
     <div class="split" role="separator" aria-orientation="vertical" @pointerdown="resize($event,'nav')"></div>
     <section class="message-list">
-      <div class="list-head"><h1>{{title}}</h1><div class="toolbar">
+      <div class="list-head"><h1>{{title}}</h1>
+      <div v-if="mode==='folder'&&isImap(currentAccount)" class="folder-actions list-folder-actions">
+        <button :disabled="busy" @click="showFolderDialog('create',currentAccount!.id)">{{t('New folder','新建文件夹')}}</button>
+        <button v-if="currentFolder?.available" :disabled="busy" @click="showFolderDialog('child',currentAccount!.id,currentFolder)">{{t('New subfolder','新建子文件夹')}}</button>
+        <template v-if="currentFolder?.available&&currentFolder.kind==='custom'">
+          <button :disabled="busy" @click="showFolderDialog('rename',currentAccount!.id,currentFolder)">{{t('Rename','重命名')}}</button>
+          <button class="danger-text" :disabled="busy" @click="showFolderDialog('delete',currentAccount!.id,currentFolder)">{{t('Delete empty folder','删除空文件夹')}}</button>
+        </template>
+        <button :disabled="busy" @click="refreshFolderList(currentAccount!.id)">{{t('Refresh folders','刷新文件夹')}}</button>
+      </div>
+      <div class="toolbar">
         <template v-if="mode!=='drafts'&&mode!=='outbox'"><button v-if="currentAccount?.auth_kind!=='local'" @click="sync()" :disabled="busy||currentFolder?.available===false">↻ {{t('Sync','同步')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="sync(true)" :disabled="busy">{{t('Sync all folders','同步全部文件夹')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="testAccount" :disabled="busy">{{t('Test','测试')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="editAccount" :disabled="busy">{{t('Edit account','编辑账号')}}</button><button v-if="!nativeMobile&&currentAccount&&currentAccount.auth_kind!=='password'&&currentAccount.auth_kind!=='local'&&currentAccount.auth_kind!=='pop3'" @click="startOAuth(currentAccount)" :disabled="busy">{{t('Reauthorize','重新授权')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" class="danger-text" @click="remove" :disabled="busy">{{t('Remove','移除')}}</button><button v-if="!nativeMobile" :disabled="busy" @click="exportFolder">{{t('Export folder / scope (MBOX)','导出文件夹／范围 (MBOX)')}}</button></template>
         <template v-else-if="mode==='outbox'"><button :disabled="busy" @click="run(refreshOutbox)">↻ {{t('Refresh','刷新')}}</button><button @click="compose">{{t('New message','写邮件')}}</button></template>
         <button v-else @click="compose">{{t('New draft','新建草稿')}}</button>
@@ -794,6 +838,17 @@ onUnmounted(()=>{narrowScreen.removeEventListener('change',updateCompactLayout);
       <div class="error" v-if="error">{{error}}</div><div class="modal-actions"><button type="button" @click="closeDialog" :disabled="busy">{{t('Close','关闭')}}</button><button type="button" @click="saveDraft" :disabled="busy">{{t('Save draft','保存草稿')}}</button><button class="primary" :disabled="busy">{{scheduleEnabled?t('Schedule','加入定时队列'):t('Send','发送')}}</button></div>
     </form>
   </div>
+  <div v-if="folderDialog&&!detachedCompose" class="overlay" @click.self="!busy&&(folderDialog=null)">
+    <form class="modal folder-modal" @submit.prevent="submitFolder">
+      <div class="modal-head"><h2>{{folderActionTitle}}</h2><button type="button" :disabled="busy" @click="folderDialog=null">×</button></div>
+      <div class="data-path"><small>{{t('Mailbox','邮箱')}}</small><strong>{{accounts.find(a=>a.id===folderAccount)?.email}}</strong><span v-if="folderSource">{{folderLabel(folderSource)}}</span></div>
+      <label v-if="folderDialog!=='delete'">{{t('Folder name (one level)','文件夹名称（单级）')}}<input v-model="folderInput" required autocomplete="off" :disabled="busy" :placeholder="folderDialog==='rename'?t('New name','新名称'):t('Folder name','文件夹名称')"></label>
+      <p class="hint" v-if="folderDialog==='rename'">{{t('Only custom leaf folders can be renamed. Cached mail and labels are retained when the server preserves mailbox identity.','仅支持自定义末级文件夹；服务器保持邮箱标识时保留本地邮件及分类。')}}</p>
+      <p class="notice" v-if="folderDialog==='delete'">{{t('This permanently deletes the server folder. Only an empty custom leaf folder is eligible. Avoid concurrent delivery or folder changes on another client.','此操作将永久删除服务器文件夹。仅允许空的自定义末级文件夹，请避免其他客户端同时投递或修改。')}}</p>
+      <div v-if="error" class="error" role="alert">{{error}}</div>
+      <div class="modal-actions"><button type="button" :disabled="busy" @click="folderDialog=null">{{t('Cancel','取消')}}</button><button :class="folderDialog==='delete'?'danger-text':'primary'" :disabled="busy||folderDialog!=='delete'&&!folderInput.trim()">{{busy?t('Working…','处理中…'):folderDialog==='delete'?t('Delete empty folder','删除空文件夹'):t('Save','保存')}}</button></div>
+    </form>
+  </div>
   <div v-if="settingsPanel&&!detachedCompose" class="overlay" @click.self="settingsPanel=false">
     <section class="modal preferences-modal">
       <div class="modal-head"><h2>{{t('Settings','全局设置')}}</h2><button @click="settingsPanel=false">×</button></div>
@@ -809,6 +864,7 @@ onUnmounted(()=>{narrowScreen.removeEventListener('change',updateCompactLayout);
       </div>
       <div class="data-section"><h3>{{t('Mail behavior','邮件行为')}}</h3>
         <label>{{t('Automatic inbox sync interval (minutes; 0 = manual)','自动同步间隔（分钟；0 为手动）')}}<input v-model.number="autoMinutes" type="number" min="0" step="1" @blur="autoMinutes=Math.max(0,Math.floor(Number(autoMinutes)||0))"></label>
+        <p class="hint">{{t('Automatic sync uses recent IMAP UID checkpoints; the next polling run after 15 minutes performs full reconciliation. Manual Sync always reconciles all flags and deletions.','自动同步使用近期 IMAP UID 检查点；完整校验满 15 分钟后，由下一次轮询再次执行完整校验。手动同步始终完整校验标记和删除。')}}</p>
         <label v-if="!compactLayout" class="inline-label"><input type="checkbox" v-model="separateCompose">{{t('Open new compose in an independent window','默认使用独立邮件撰写窗口')}}</label>
         <label class="inline-label"><input type="checkbox" v-model="autosave">{{t('Automatically save drafts','自动保存草稿')}}</label>
         <label v-if="!nativeMobile" class="inline-label"><input type="checkbox" v-model="closeToTray" :disabled="!trayAvailable">{{t('Closing the main window keeps Mail EX in the system tray','关闭主窗口后驻留系统托盘')}}</label>

@@ -260,3 +260,9 @@
 .compact-layout>.workspace{grid-row:2}
 .compact-layout>footer{grid-row:3;padding:4px 10px}
 .compact-layout>.mobile-tabs{grid-row:4;padding-bottom:max(4px,env(safe-area-inset-bottom))}
+
+.folder-actions{display:flex;flex-wrap:wrap;gap:5px;padding:3px 6px 6px}
+.folder-actions button{font-size:11px;min-height:27px;padding:4px 7px}
+.list-folder-actions{padding:0 0 7px;margin-bottom:6px;border-bottom:1px solid var(--border)}
+.folder-modal{width:min(450px,100%)}
+.compact-layout .folder-actions button{min-height:36px}

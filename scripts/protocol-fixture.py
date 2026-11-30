@@ -35,6 +35,7 @@ MAILBOXES = {"INBOX": {1: {"raw": RAW, "flags": set()}},
              "Sent": {}, "Archive": {}, "Trash": {}}
 ROLES = {"INBOX": "\\HasNoChildren", "Sent": "\\Sent",
          "Archive": "\\Archive", "Trash": "\\Trash"}
+UIDNEXTS = {name: max(box, default=0)+1 for name, box in MAILBOXES.items()}
 DELIVERIES = []
 REJECTED = []
 LOCK = threading.Lock()
@@ -101,6 +102,30 @@ class IMAP(Handler):
                 elif cmd == "LIST":
                     for name, role in ROLES.items():
                         self.line(f'* LIST ({role}) "/" "{name}"')
+                elif cmd == "CREATE" and len(args) == 1:
+                    name = args[0]
+                    if name in MAILBOXES:
+                        ok = False
+                    else:
+                        MAILBOXES[name] = {}
+                        UIDNEXTS[name] = 1
+                        ROLES[name] = ""
+                elif cmd == "RENAME" and len(args) == 2:
+                    src, dest = args
+                    if src not in MAILBOXES or dest in MAILBOXES:
+                        ok = False
+                    else:
+                        MAILBOXES[dest] = MAILBOXES.pop(src)
+                        UIDNEXTS[dest] = UIDNEXTS.pop(src)
+                        ROLES[dest] = ROLES.pop(src)
+                elif cmd == "DELETE" and len(args) == 1:
+                    name = args[0]
+                    if name not in MAILBOXES or MAILBOXES[name] or name == "INBOX":
+                        ok = False
+                    else:
+                        del MAILBOXES[name]
+                        del UIDNEXTS[name]
+                        del ROLES[name]
                 elif cmd in ("SELECT", "EXAMINE"):
                     selected = args[0]
                     if selected not in MAILBOXES:
@@ -110,7 +135,7 @@ class IMAP(Handler):
                         self.line(f"* {len(MAILBOXES[selected])} EXISTS")
                         self.line("* 0 RECENT")
                         self.line("* OK [UIDVALIDITY 100] Stable fixture")
-                        self.line("* OK [UIDNEXT 20] Next UID")
+                        self.line(f"* OK [UIDNEXT {UIDNEXTS[selected]}] Next UID")
                         self.line(f"{tag} OK [{'READ-ONLY' if cmd == 'EXAMINE' else 'READ-WRITE'}] Selected")
                         continue
                 elif cmd == "APPEND" and args:
@@ -126,7 +151,8 @@ class IMAP(Handler):
                         if len(message) != size or terminator != b"\r\n":
                             ok = False
                         else:
-                            MAILBOXES[name][12] = {"raw": message, "flags": {"\\Seen"}}
+                            MAILBOXES[name][UIDNEXTS[name]] = {"raw": message, "flags": {"\\Seen"}}
+                            UIDNEXTS[name] += 1
                 elif cmd == "UID" and args:
                     op = args[0].upper()
                     box = MAILBOXES[selected]
@@ -138,7 +164,10 @@ class IMAP(Handler):
                         if "FLAGGED" in cond:
                             ids = [i for i in ids if "\\Flagged" in box[i]["flags"]]
                         if cond.startswith("UID "):
-                            ids = [i for i in ids if i == int(cond.split()[1])]
+                            bounds = cond.split()[1].split(":")
+                            lo = int(bounds[0])
+                            hi = int(bounds[-1])
+                            ids = [i for i in ids if lo <= i <= hi]
                         self.line("* SEARCH" + (" " + " ".join(map(str, ids)) if ids else ""))
                     elif op == "FETCH":
                         for uid in map(int, args[1].split(",")):
@@ -174,7 +203,8 @@ class IMAP(Handler):
                             ok = False
                         else:
                             seq = list(box).index(uid)+1
-                            MAILBOXES[dest][10] = box.pop(uid)
+                            MAILBOXES[dest][UIDNEXTS[dest]] = box.pop(uid)
+                            UIDNEXTS[dest] += 1
                             self.line(f"* {seq} EXPUNGE")
                     else:
                         ok = False
@@ -360,7 +390,7 @@ def run():
                 assert any("hidden@example.invalid" in r for r in recipients)
                 assert not re.search(rb"(?im)^Bcc:", payload), "Bcc leaked into MIME headers"
                 assert len(MAILBOXES["Sent"]) == 1, "Expected one optional IMAP APPEND"
-                sent_payload = MAILBOXES["Sent"][12]["raw"]
+                sent_payload = next(iter(MAILBOXES["Sent"].values()))["raw"]
                 for data in (payload, sent_payload):
                     msg = BytesParser(policy=policy.default).parsebytes(data)
                     assert msg["Bcc"] is None, "Bcc leaked into a stored MIME header"

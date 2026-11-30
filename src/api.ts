@@ -22,6 +22,7 @@ export interface RuleReport { matches:number; newly_labeled:number }
 export interface OutboxItem { id:string; account_id:string; recipients:string; subject:string; due_at:number; state:'queued'|'sending'|'accepted'|'uncertain'|'canceled'; detail:string; sent_copy:string; created_at:number; updated_at:number }
 export type BatchOperation='read'|'unread'|'star'|'unstar'|'move'|'archive'|'trash'
 export interface BatchReport { succeeded:number[]; failed:{id:number;reason:string}[] }
+export interface FolderChange { folder:string|null; warning:string|null }
 export interface Folder { account_id:string; name:string; label:string; kind:string; available:boolean; total:number; unread:number }
 export interface Summary { id:number; account_id:string; sender:string; subject:string; timestamp:number; seen:boolean; folder:string; starred:boolean; thread_key:string; thread_count:number; attachment_count:number }
 export interface AttachmentInfo { index:number; name:string; media_type:string; size:number; previewable:boolean }
@@ -31,7 +32,7 @@ export interface Mail extends Summary { body:string; html_only:boolean; recipien
 export interface Compose { account_id:string; to:string; cc:string; bcc:string; subject:string; body:string; in_reply_to?:string|null; references?:string|null; html?:string|null; attachments?:OutgoingAttachment[]; save_sent_copy?:boolean }
 export interface Draft { id:string; updated_at:number; mail:Compose }
 export interface SendReport { sent_copy:'saved'|'not_requested'|'failed_or_uncertain' }
-export interface SyncReport { added:number; folders:number; cancelled:boolean }
+export interface SyncReport { added:number; folders:number; cancelled:boolean; incremental_folders:number }
 export interface SyncProgress { phase:'connecting'|'discovering'|'scanning'|'fetching'|'reconciling'; folder:string; processed:number; total:number }
 export const api = {
   platformMobile: () => invoke<boolean>('platform_mobile'),
@@ -43,8 +44,12 @@ export const api = {
   update: (id:string,account:NewAccount) => invoke<Account>('update_account',{id,account}),
   remove: (id:string) => invoke<void>('remove_account',{id}),
   folders: () => invoke<Folder[]>('list_folders'),
+  refreshFolders: (id:string) => invoke<void>('refresh_folders',{id}),
+  createFolder: (id:string,parent:string|null,name:string) => invoke<FolderChange>('create_folder',{id,parent,name}),
+  renameFolder: (id:string,source:string,name:string) => invoke<FolderChange>('rename_folder',{id,source,name}),
+  deleteFolder: (id:string,source:string) => invoke<FolderChange>('delete_folder',{id,source}),
   test: (id:string) => invoke<string>('test_account',{id}),
-  sync: (id:string,folder:string|null=null,allFolders=false) => invoke<SyncReport>('sync_account',{id,folder,allFolders}),
+  sync: (id:string,folder:string|null=null,allFolders=false,quick=false) => invoke<SyncReport>('sync_account',{id,folder,allFolders,quick}),
   cancelSync: (id:string) => invoke<boolean>('cancel_sync',{id}),
   messages: (accountId:string|null,folder:string|null,unread:boolean,starred:boolean,query:string,offset:number,filters:SearchFilters) => invoke<Summary[]>('list_messages',{accountId,folder,unread,starred,query,offset,filters}),
   message: (id:number) => invoke<Mail>('get_message',{id}),

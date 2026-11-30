@@ -14,6 +14,9 @@ mod portability;
 mod pop3;
 mod calendar;
 mod message_index;
+mod mailboxes;
+mod sync_checkpoint;
+pub use mailboxes::FolderChange;
 pub use calendar::{CalendarEvent,CalendarSource,NewCalendarSource,Invitation,CalendarSyncReport};
 pub use portability::{ImportReport,StorageStats,CacheReport,SnapshotReport,ARCHIVE_ID};
 pub use organizer::{Contact,MailTemplate,SavedSearch,MailRule,LabelCount,RuleReport,OutboxItem};
@@ -61,7 +64,7 @@ pub struct Draft {
     pub id: String, pub updated_at: i64, pub mail: Compose,
 }
 #[derive(Default, Serialize)]
-pub struct SyncReport { pub added: usize, pub folders: usize, pub cancelled: bool }
+pub struct SyncReport { pub added: usize, pub folders: usize, pub cancelled: bool, pub incremental_folders:usize }
 /// Progress reflects the current phase, not a promise that data has committed.
 /// Returning false requests cooperative cancellation. The active folder transaction
 /// rolls back; previously completed folders remain committed.
@@ -123,7 +126,7 @@ fn decrypt(key: &[u8;32], id: &str, bytes: &[u8])->Result<String>{
 }
 
 pub(crate) fn migrate_schema(db:&mut Connection,target:i64)->Result<()> {
-    if ![8,9].contains(&target){bail!("Unsupported schema migration target")}
+    if ![8,9,10].contains(&target){bail!("Unsupported schema migration target")}
         let initial_version:i64=db.query_row("PRAGMA user_version",[],|r|r.get(0))?;
         if initial_version>target { bail!("Database belongs to a newer Mail EX version") }
         if initial_version<target {
@@ -184,6 +187,7 @@ pub(crate) fn migrate_schema(db:&mut Connection,target:i64)->Result<()> {
         if version<7 { portability::migrate(&migration)?; }
         if version<8 { calendar::migrate(&migration)?; }
         if version<9&&target>=9{message_index::migrate(&migration)?;}
+        if version<10&&target>=10{sync_checkpoint::migrate(&migration)?;}
         migration.commit()?;
         }
     Ok(())
@@ -197,7 +201,7 @@ impl Store {
         let mut db=Connection::open(dir.join("mail.sqlite3"))?;
         db.busy_timeout(Duration::from_secs(15))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
-        migrate_schema(&mut db,9)?;
+        migrate_schema(&mut db,10)?;
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(dir.join("mail.sqlite3"),fs::Permissions::from_mode(0o600))?; }
         if !dir.join("vault.key").exists() {
             let count:i64=db.query_row("SELECT count(*) FROM accounts",[],|r|r.get(0))?;
@@ -328,7 +332,10 @@ impl Store {
     pub fn sync_account(&mut self,id:&str,folder:Option<String>,all_folders:bool)->Result<SyncReport>{
         self.sync_account_controlled(id,folder,all_folders,|_|true)
     }
-    pub fn sync_account_controlled(&mut self,id:&str,folder:Option<String>,all_folders:bool,mut control:impl FnMut(SyncProgress)->bool)->Result<SyncReport>{
+    pub fn sync_account_controlled(&mut self,id:&str,folder:Option<String>,all_folders:bool,control:impl FnMut(SyncProgress)->bool)->Result<SyncReport>{
+        self.sync_account_mode(id,folder,all_folders,false,control)
+    }
+    pub fn sync_account_mode(&mut self,id:&str,folder:Option<String>,all_folders:bool,quick:bool,mut control:impl FnMut(SyncProgress)->bool)->Result<SyncReport>{
         let a=self.account(id)?;
         if !sync_progress(&mut control,"connecting",folder.as_deref().unwrap_or(""),0,0){return Ok(cancelled(SyncReport::default()))}
         if a.auth_kind=="pop3" && !all_folders && folder.as_deref()==Some("Sent"){return Ok(SyncReport::default())}
@@ -340,39 +347,47 @@ impl Store {
         let mut session=connect_imap(&a,&pw)?;
         let listed=discover(&mut session)?;
         if !sync_progress(&mut control,"discovering","",0,listed.len()){return Ok(cancelled(SyncReport::default()))}
-        {
-            let tx=self.db.transaction()?;
-            tx.execute("UPDATE folders SET available=0 WHERE account_id=?",[id])?;
-            for (name,label,kind) in &listed {
-                tx.execute("INSERT INTO folders(account_id,name,label,kind,available) VALUES(?,?,?,?,1) ON CONFLICT(account_id,name) DO UPDATE SET label=excluded.label,kind=excluded.kind,available=1",params![id,name,label,kind])?;
-            }
-            tx.commit()?;
-        }
+        mailboxes::save_discovered(self,id,&listed)?;
         let targets:Vec<String>=if all_folders{listed.iter().map(|f|f.0.clone()).collect()}else{vec![folder.unwrap_or_else(||"INBOX".into())]};
         let mut report=SyncReport::default();
         for folder in targets{
             if !listed.iter().any(|f|f.0==folder){bail!("Selected folder is unavailable on the server; cached mail was retained")}
-            match self.sync_folder(&mut session,id,&folder,&mut control)?{
-                Some(added)=>{report.added+=added;report.folders+=1;}
+            match self.sync_folder(&mut session,id,&folder,quick&&!all_folders,&mut control)?{
+                Some((added,incremental))=>{report.added+=added;report.folders+=1;report.incremental_folders+=usize::from(incremental);}
                 None=>return Ok(cancelled(report)),
             }
         }
         let _=session.logout();
         Ok(report)
     }
-    fn sync_folder(&mut self,session:&mut ImapSession,id:&str,folder:&str,control:&mut impl FnMut(SyncProgress)->bool)->Result<Option<usize>>{
+    fn sync_folder(&mut self,session:&mut ImapSession,id:&str,folder:&str,quick:bool,control:&mut impl FnMut(SyncProgress)->bool)->Result<Option<(usize,bool)>>{
         if !sync_progress(control,"scanning",folder,0,0){return Ok(None)}
         let mailbox=session.examine(folder).context("Cannot open mailbox")?;
         let validity=mailbox.uid_validity.ok_or_else(||anyhow!("Server did not provide UIDVALIDITY"))?;
-        let all=session.uid_search("UNDELETED").context("Cannot list mailbox UIDs")?;
+        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let checkpoint=sync_checkpoint::read(&self.db,id,folder)?;
+        let eligible=checkpoint.filter(|cp|quick&&sync_checkpoint::usable(*cp,validity,mailbox.uid_next,now));
+        let range=eligible.map(|cp|(cp.next,mailbox.uid_next.unwrap()-1));
+        let empty=range.is_some_and(|(lo,hi)|lo>hi);
+        let search=|criteria:&str|match range{Some((lo,hi))=>format!("UID {lo}:{hi} {criteria}"),None=>criteria.to_string()};
+        let all=if empty{HashSet::new()}else{session.uid_search(search("UNDELETED")).context("Cannot list mailbox UIDs")?};
+        if range.is_some_and(|(lo,hi)|all.iter().any(|uid|*uid<lo||*uid>hi)){bail!("Server returned UIDs outside the requested range; use full sync")}
         if !sync_progress(control,"scanning",folder,0,all.len()){return Ok(None)}
-        let unseen=session.uid_search("UNSEEN UNDELETED").context("Cannot list unread UIDs")?;
+        let unseen=if empty{HashSet::new()}else{session.uid_search(search("UNSEEN UNDELETED")).context("Cannot list unread UIDs")?};
         if !sync_progress(control,"scanning",folder,0,all.len()){return Ok(None)}
-        let flagged=session.uid_search("FLAGGED UNDELETED").context("Cannot list starred UIDs")?;
-        let tx=self.db.transaction()?;
-        let existing:HashSet<u32>={
+        let flagged=if empty{HashSet::new()}else{session.uid_search(search("FLAGGED UNDELETED")).context("Cannot list starred UIDs")?};
+        let tx=self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some(cp)=eligible{
+            if sync_checkpoint::read(&tx,id,folder)?!=Some(cp){bail!("Sync checkpoint changed during scan; retry synchronization")}
+        }
+        let existing:HashSet<u32>=if let Some((lo,hi))=range{
+            if lo>hi{HashSet::new()}else{
+                let mut s=tx.prepare("SELECT uid FROM messages WHERE account_id=? AND folder=? AND uid_validity=? AND uid>=? AND uid<=?")?;
+                let rows=s.query_map(params![id,folder,validity,lo,hi],|r|r.get::<_,u32>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;rows
+            }
+        }else{
             let mut s=tx.prepare("SELECT uid FROM messages WHERE account_id=? AND folder=? AND uid_validity=?")?;
-            let rows=s.query_map(params![id,folder,validity],|r|r.get::<_,u32>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?; rows
+            let rows=s.query_map(params![id,folder,validity],|r|r.get::<_,u32>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;rows
         };
         let mut missing:Vec<u32>=all.difference(&existing).copied().collect();missing.sort_unstable_by(|a,b|b.cmp(a));
         let mut added=0;
@@ -406,10 +421,13 @@ impl Store {
             reconciled+=1;
             tx.execute("DELETE FROM messages WHERE account_id=? AND folder=? AND uid_validity=? AND uid=?",params![id,folder,validity,uid])?;
         }
-        tx.execute("DELETE FROM messages WHERE account_id=? AND folder=? AND uid_validity<>?",params![id,folder,validity])?;
+        if eligible.is_none(){tx.execute("DELETE FROM messages WHERE account_id=? AND folder=? AND uid_validity<>?",params![id,folder,validity])?;}
         if !sync_progress(control,"reconciling",folder,reconciled,existing.len()){return Ok(None)}
+        // UIDNEXT is captured at EXAMINE, never inferred from the maximum fetched UID.
+        // Advancing the cursor and applying cache changes share the same transaction.
+        sync_checkpoint::write(&tx,id,folder,validity,mailbox.uid_next,eligible.map(|cp|cp.full_at).unwrap_or(now))?;
         tx.commit()?;
-        Ok(Some(added))
+        Ok(Some((added,eligible.is_some())))
     }
     pub fn messages(&self,account_id:Option<String>,folder:Option<String>,unread:bool,starred:bool,query:&str,offset:u32)->Result<Vec<Summary>>{
         self.search_messages(account_id,folder,unread,starred,query,offset,SearchFilters::default())

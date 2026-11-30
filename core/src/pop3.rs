@@ -75,7 +75,7 @@ impl Store{
         let entries=session.uidl()?;
         let tx=self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut next:i64=tx.query_row("SELECT coalesce(max(uid),0)+1 FROM messages WHERE account_id=? AND folder='INBOX'",[&a.id],|r|r.get(0))?;
-        let mut report=SyncReport{added:0,folders:1,cancelled:false};
+        let mut report=SyncReport{added:0,folders:1,cancelled:false,incremental_folders:0};
         let total=entries.len();
         for (processed,(number,uid)) in entries.into_iter().enumerate(){
             if !super::sync_progress(control,"fetching","INBOX",processed,total){return Ok(super::cancelled(SyncReport::default()))}

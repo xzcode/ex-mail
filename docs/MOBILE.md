@@ -33,3 +33,7 @@ The script initializes native projects with the locked Tauri CLI and selects the
 - Touch navigation, rotation, keyboard, back, accessibility, safe areas, attachment selection; preserve desktop multiwindow behavior.
 - OS suspend/resume, network transitions, scheduler interruption, no duplicate SMTP delivery or credential logging.
 - Actual providers only with approved test mailbox and explicit authorization; no insecure TLS fallback.
+
+## 2026-11-30 follow-up
+
+The shared folder-management UI and persistent IMAP UID checkpoints are now implemented and pass local TLS protocol tests and Linux builds. These changes are available to the mobile entry but have not been tested on native devices. Android SDK/NDK not found on the four inspected Linux hosts (Tokyo, Guangzhou, Shanghai, Seoul); no mobile Actions runs recorded. Run the existing [manual Mobile preview builds workflow](https://github.com/xzcode/mail-ex/actions/workflows/mobile-packages.yml) for Android ARM64 or iOS, with actual artifact and device validation before publication. Do not bypass dispatch restrictions. Schema v10 is not backward-readable by earlier builds; keep backups.

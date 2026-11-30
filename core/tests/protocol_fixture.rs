@@ -23,6 +23,13 @@ fn tls_imap_and_smtp_roundtrip() {
     assert!(store.messages(None,None,false,false,"",0).unwrap().is_empty());
     let first=store.sync_account(&account.id,None,false).unwrap();
     assert_eq!(first.added,1);
+    let quick=store.sync_account_mode(&account.id,None,false,true,|_|true).unwrap();
+    assert_eq!(quick.added,0);assert_eq!(quick.incremental_folders,1);
+    // Cache cleanup invalidates the checkpoint; quick mode must fall back to a full scan.
+    assert_eq!(store.clear_cache(Some(account.id.clone()),None).unwrap().messages,1);
+    let refilled=store.sync_account_mode(&account.id,None,false,true,|_|true).unwrap();
+    assert_eq!(refilled.added,1);assert_eq!(refilled.incremental_folders,0);
+
     let folders=store.folders().unwrap();
     assert!(folders.iter().any(|f|f.kind=="archive"&&f.name=="Archive"));
     assert!(folders.iter().any(|f|f.kind=="trash"&&f.name=="Trash"));
@@ -75,6 +82,8 @@ fn tls_imap_and_smtp_roundtrip() {
         attachments:vec![OutgoingAttachment{name:"fixture.bin".into(),media_type:"application/octet-stream".into(),data:STANDARD.encode(payload)}],
         save_sent_copy:true,
     };
+    let empty_sent=store.sync_account(&account.id,Some("Sent".into()),false).unwrap();
+    assert_eq!(empty_sent.added,0);
     let request=uuid::Uuid::new_v4().to_string();
     let draft=store.save_draft(None,outgoing.clone()).unwrap();
     let queued=store.enqueue_mail(request.clone(),outgoing.clone(),0,Some(draft)).unwrap();
@@ -95,8 +104,13 @@ fn tls_imap_and_smtp_roundtrip() {
     store.enqueue_mail(reject_id.clone(),rejected,0,None).unwrap();
     assert_eq!(store.dispatch_outbox(Some(reject_id.clone())).unwrap().unwrap().state,"uncertain");
     assert!(store.dispatch_outbox(Some(reject_id)).unwrap().is_none());
-    let sent=store.sync_account(&account.id,Some("Sent".into()),false).unwrap();
-    assert_eq!(sent.added,1);
+    let cancelled=store.sync_account_mode(&account.id,Some("Sent".into()),false,true,|p|!(p.phase=="fetching"&&p.processed>0)).unwrap();
+    assert!(cancelled.cancelled);
+    assert!(store.messages(None,Some("Sent".into()),false,false,"",0).unwrap().is_empty());
+    let sent=store.sync_account_mode(&account.id,Some("Sent".into()),false,true,|_|true).unwrap();
+    assert_eq!(sent.added,1);assert_eq!(sent.incremental_folders,1);
+    let no_new=store.sync_account_mode(&account.id,Some("Sent".into()),false,true,|_|true).unwrap();
+    assert_eq!(no_new.added,0);assert_eq!(no_new.incremental_folders,1);
     let sent_list=store.messages(None,Some("Sent".into()),false,false,"",0).unwrap();
     assert_eq!(sent_list.len(),1);
     let sent_id=sent_list[0].id;
@@ -117,6 +131,45 @@ fn tls_imap_and_smtp_roundtrip() {
     assert_eq!(report.succeeded,vec![archived_id]);
     store.sync_account(&account.id,Some("Trash".into()),false).unwrap();
     assert_eq!(store.messages(None,Some("Trash".into()),false,true,"Fixture message",0).unwrap().len(),1);
+    // Full server-side folder roundtrip, including Unicode wire names.
+    store.refresh_folders(&account.id).unwrap();
+    let parent=store.create_folder(&account.id,None,"项目 & work").unwrap();
+    assert!(parent.warning.is_none());
+    let parent=parent.folder.unwrap();
+    assert!(store.folders().unwrap().iter().any(|f|f.name==parent&&f.label=="项目 & work"));
+    let child=store.create_folder(&account.id,Some(&parent),"Child").unwrap().folder.unwrap();
+    assert!(child.starts_with(&format!("{parent}/")));
+    assert!(store.rename_folder(&account.id,&parent,"Blocked").is_err());
+    assert!(store.delete_folder(&account.id,&parent).is_err());
+    assert!(store.delete_folder(&account.id,"INBOX").is_err());
+    assert!(store.create_folder(&account.id,None,"项目 & work").is_err());
+    assert!(store.delete_folder(&account.id,&child).unwrap().warning.is_none());
+    let message=store.messages(None,Some("Trash".into()),false,true,"Fixture message",0).unwrap().remove(0);
+    store.move_message(message.id,&parent).unwrap();
+    store.sync_account(&account.id,Some(parent.clone()),false).unwrap();
+    let cached=store.messages(None,Some(parent.clone()),false,false,"",0).unwrap().remove(0);
+    assert!(store.delete_folder(&account.id,&parent).is_err());
+    let rule=store.save_rule(mail_ex_core::MailRule{name:"Folder rule".into(),account_id:Some(account.id.clone()),subject:"Fixture message".into(),label:"Folder label".into(),enabled:true,..Default::default()}).unwrap();
+    // Existing labels may survive a previously cached folder rename. Rule
+    // application is intentionally inbox-only, so seed the pre-existing relation.
+    let fixture_db=rusqlite::Connection::open(dir.path().join("mail.sqlite3")).unwrap();
+    fixture_db.execute("INSERT INTO rule_labels(message_id,rule_id) VALUES(?,?)",rusqlite::params![cached.id,rule.id]).unwrap();
+    drop(fixture_db);
+    assert_eq!(store.message_labels(cached.id).unwrap(),vec!["Folder label"]);
+    let saved=store.save_search(mail_ex_core::SavedSearch{name:"Folder search".into(),account_id:Some(account.id.clone()),mode:"folder".into(),folder:parent.clone(),..Default::default()}).unwrap();
+    let renamed=store.rename_folder(&account.id,&parent,"新归档").unwrap();
+    assert!(renamed.warning.is_none());
+    let renamed=renamed.folder.unwrap();
+    assert_eq!(store.message(cached.id).unwrap().summary.folder,renamed);
+    assert_eq!(store.message_labels(cached.id).unwrap(),vec!["Folder label"]);
+    assert_eq!(store.saved_searches().unwrap().iter().find(|s|s.id==saved.id).unwrap().folder,renamed);
+
+    assert_eq!(store.sync_account(&account.id,Some(renamed.clone()),false).unwrap().added,0);
+    assert!(store.folders().unwrap().iter().all(|f|f.name!=parent));
+    store.move_message(cached.id,"Trash").unwrap();
+    assert!(store.delete_folder(&account.id,&renamed).unwrap().warning.is_none());
+    assert!(store.folders().unwrap().iter().all(|f|f.name!=renamed));
+
 }
 
 #[test]

@@ -125,6 +125,6 @@ mod tests{
         assert_eq!(s.conversation_messages(root,0).unwrap().iter().map(|m|m.id).collect::<Vec<_>>(),vec![reply,root]);
         let f:SearchFilters=serde_json::from_str(r#"{"subject":"legacy"}"#).unwrap();
         assert_eq!(f.has_attachments,None);assert!(f.attachment_name.is_empty());
-        assert_eq!(s.db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),9);
+        assert_eq!(s.db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),10);
     }
 }
