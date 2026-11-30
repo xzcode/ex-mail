@@ -2,7 +2,7 @@ use aes_gcm::{aead::{Aead, KeyInit, OsRng, Payload, rand_core::RngCore}, Aes256G
 use anyhow::{anyhow, bail, Context, Result};
 use lettre::{message::Mailbox, transport::smtp::authentication::Credentials, Message, SmtpTransport, Transport};
 use mailparse::{MailHeaderMap, ParsedMail};
-use native_tls::{TlsConnector, TlsStream};
+use native_tls::TlsConnector;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs::{self, OpenOptions}, io::Write, net::{TcpStream, ToSocketAddrs}, path::Path, time::Duration};
@@ -16,6 +16,10 @@ mod calendar;
 mod message_index;
 mod mailboxes;
 mod sync_checkpoint;
+mod mutations;
+mod idle_watch;
+pub use idle_watch::{IdleOutcome,IdleEvent};
+pub use mutations::MoveOutcome;
 pub use mailboxes::FolderChange;
 pub use calendar::{CalendarEvent,CalendarSource,NewCalendarSource,Invitation,CalendarSyncReport};
 pub use portability::{ImportReport,StorageStats,CacheReport,SnapshotReport,ARCHIVE_ID};
@@ -83,10 +87,10 @@ pub struct SearchFilters { pub sender:String, pub recipient:String, pub subject:
 #[derive(Serialize)]
 pub struct BatchFailure{pub id:i64,pub reason:String}
 #[derive(Default,Serialize)]
-pub struct BatchReport{pub succeeded:Vec<i64>,pub failed:Vec<BatchFailure>}
+pub struct BatchReport{pub succeeded:Vec<i64>,pub failed:Vec<BatchFailure>,pub warnings:Vec<BatchFailure>,pub skipped:Vec<i64>,pub cancelled:bool,pub connections:usize}
 const SUMMARY_COLUMNS: &str = "id,account_id,sender,subject,timestamp,seen,folder,starred,thread_key,attachment_count,CASE WHEN thread_key='' THEN 1 ELSE (SELECT count(*) FROM messages AS related WHERE related.account_id=messages.account_id AND related.thread_key=messages.thread_key) END";
 const TIMEOUT: Duration = Duration::from_secs(45);
-type ImapSession = imap::Session<TlsStream<TcpStream>>;
+type ImapSession = imap::Session<idle_watch::BoundedTls>;
 
 fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     Ok(Account { id:r.get(0)?, name:r.get(1)?, email:r.get(2)?, username:r.get(3)?,
@@ -453,32 +457,7 @@ impl Store {
         Ok(rows)
     }
     pub fn batch(&self,ids:Vec<i64>,operation:&str,destination:Option<String>)->Result<BatchReport>{
-        if !["read","unread","star","unstar","move","archive","trash"].contains(&operation){bail!("Unsupported batch operation")}
-        let mut report=BatchReport::default();
-        let mut seen=HashSet::new();
-        for id in ids{
-            if !seen.insert(id){continue}
-            let result=(||->Result<()>{
-                match operation{
-                    "read"=>self.set_seen(id,true),"unread"=>self.set_seen(id,false),
-                    "star"=>self.set_starred(id,true),"unstar"=>self.set_starred(id,false),
-                    "move"=>{
-                        let dest=destination.as_deref().ok_or_else(||anyhow!("Choose a destination folder"))?;
-                        self.move_message(id,dest)
-                    },
-                    "archive"|"trash"=>{
-                        let (account,folder,_,_)=self.message_location(id)?;
-                        let mut q=self.db.prepare("SELECT name FROM folders WHERE account_id=? AND kind=? AND available=1 AND name<>?")?;
-                        let rows=q.query_map(params![account,operation,folder],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                        if rows.len()!=1{bail!("No unambiguous server-declared destination folder")}
-                        self.move_message(id,&rows[0])
-                    },
-                    _=>unreachable!()
-                }
-            })();
-            match result{Ok(())=>report.succeeded.push(id),Err(e)=>report.failed.push(BatchFailure{id,reason:e.to_string()})}
-        }
-        Ok(report)
+        self.batch_controlled(ids,operation,destination,|_,_|true)
     }
     pub fn message(&self,id:i64)->Result<Mail>{
         let (summary,mut body,html_only,recipients,raw):(Summary,String,bool,String,Vec<u8>)=self.db.query_row(&format!("SELECT {SUMMARY_COLUMNS},body,html_only,recipients,raw FROM messages WHERE id=?"),[id],|r|Ok((summary_row(r)?,r.get(11)?,r.get(12)?,r.get(13)?,r.get(14)?)))?;
@@ -505,54 +484,14 @@ impl Store {
     pub fn attachment_download(&self,id:i64,index:usize)->Result<(String,Vec<u8>)>{
         self.with_attachment(id,index,|p|Ok((mime::attachment_name(p,index),mime::attachment_bytes(p)?)))
     }
+    pub fn message_account(&self,id:i64)->Result<String>{Ok(self.message_location(id)?.0)}
     fn message_location(&self,id:i64)->Result<(String,String,u32,u32)>{
         Ok(self.db.query_row("SELECT account_id,folder,uid_validity,uid FROM messages WHERE id=?",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?)
     }
     pub fn set_seen(&self,id:i64,seen:bool)->Result<()>{self.set_flag(id,"seen",seen)}
     pub fn set_starred(&self,id:i64,starred:bool)->Result<()>{self.set_flag(id,"starred",starred)}
-    fn set_flag(&self,id:i64,flag:&str,value:bool)->Result<()>{
-        let (aid,folder,validity,uid)=self.message_location(id)?;
-        let a=self.account(&aid)?;
-        if matches!(a.auth_kind.as_str(),"local"|"pop3"){
-            let sql=if flag=="seen"{"UPDATE messages SET seen=? WHERE id=? AND account_id=?"}else{"UPDATE messages SET starred=? WHERE id=? AND account_id=?"};
-            self.db.execute(sql,params![value,id,aid])?;return Ok(())
-        }
-        let pw=self.credential(&a)?;
-        let mut session=connect_imap(&a,&pw)?;
-        let mailbox=session.select(&folder).context("Cannot select mailbox")?;
-        if mailbox.uid_validity!=Some(validity){bail!("Mailbox identity changed; sync before updating")}
-        let (name,variant)=match flag {"seen"=>("\\Seen",imap::types::Flag::Seen),"starred"=>("\\Flagged",imap::types::Flag::Flagged),_=>bail!("Unsupported flag")};
-        let operation=if value{"+"}else{"-"};
-        let query=format!("{operation}FLAGS ({name})");
-        let changed=session.uid_store(uid.to_string(),query).context("Cannot update message flag")?;
-        if !changed.iter().any(|f|f.uid==Some(uid)&&f.flags().iter().any(|flag|flag==&variant)==value){bail!("Server did not confirm message flag; sync again")}
-        let sql=if flag=="seen"{"UPDATE messages SET seen=? WHERE id=? AND account_id=? AND folder=? AND uid_validity=? AND uid=?"}else{"UPDATE messages SET starred=? WHERE id=? AND account_id=? AND folder=? AND uid_validity=? AND uid=?"};
-        self.db.execute(sql,params![value,id,aid,folder,validity,uid])?;
-        let _=session.logout();Ok(())
-    }
-    pub fn move_message(&self,id:i64,destination:&str)->Result<()>{
-        let (aid,folder,validity,uid)=self.message_location(id)?;
-        if folder==destination {bail!("Source and destination folders are identical")}
-        let available:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM folders WHERE account_id=? AND name=? AND available=1)",params![aid,destination],|r|r.get(0))?;
-        if !available{bail!("Destination is not an available folder of this account")}
-        let a=self.account(&aid)?;
-        if matches!(a.auth_kind.as_str(),"local"|"pop3"){bail!("Server-side moves require an IMAP account")}
-        let pw=self.credential(&a)?;
-        let mut session=connect_imap(&a,&pw)?;
-        let caps=session.capabilities().context("Cannot check IMAP capabilities")?;
-        if !caps.has_str("MOVE"){bail!("Server does not support UID MOVE; no message was changed")}
-        drop(caps);
-        let mailbox=session.select(&folder).context("Cannot select source mailbox")?;
-        if mailbox.uid_validity!=Some(validity){bail!("Mailbox identity changed; sync before moving")}
-        let search=format!("UID {uid}");
-        if !session.uid_search(&search)?.contains(&uid){bail!("Source message no longer exists; sync again")}
-        session.uid_mv(uid.to_string(),destination).map_err(|_|anyhow!("Move failed or its result is uncertain; sync source and destination before retrying"))?;
-        if session.uid_search(&search).map_err(|_|anyhow!("Move may have succeeded; sync both folders before retrying"))?.contains(&uid){
-            bail!("Server did not confirm source removal; sync before retrying")
-        }
-        self.db.execute("DELETE FROM messages WHERE id=? AND account_id=? AND folder=? AND uid_validity=? AND uid=?",params![id,aid,folder,validity,uid])?;
-        let _=session.logout();Ok(())
-    }
+    fn set_flag(&self,id:i64,flag:&str,value:bool)->Result<()>{self.mutate_flag(id,flag,value)}
+    pub fn move_message(&self,id:i64,destination:&str)->Result<MoveOutcome>{self.mutate_move(id,destination)}
     pub fn drafts(&self)->Result<Vec<Draft>>{
         let mut q=self.db.prepare("SELECT id,updated_at,account_id,recipients,cc,bcc,subject,body,in_reply_to,refs,html,save_sent_copy FROM drafts ORDER BY updated_at DESC,id DESC")?;
         let rows=q.query_map([],|r|Ok(Draft{id:r.get(0)?,updated_at:r.get(1)?,mail:Compose{account_id:r.get(2)?,to:r.get(3)?,cc:r.get(4)?,bcc:r.get(5)?,subject:r.get(6)?,body:r.get(7)?,in_reply_to:r.get(8)?,references:r.get(9)?,html:r.get(10)?,attachments:Vec::new(),save_sent_copy:r.get(11)?}}))?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(rows)
@@ -706,7 +645,7 @@ fn connect_imap(a:&Account,pw:&str)->Result<ImapSession>{
     let stream=stream.ok_or_else(||anyhow!("IMAP TCP connection failed"))?;
     stream.set_read_timeout(Some(TIMEOUT))?;stream.set_write_timeout(Some(TIMEOUT))?;
     let tls=TlsConnector::new()?.connect(&a.imap_host,stream).map_err(|_|anyhow!("IMAP TLS handshake or certificate validation failed"))?;
-    let mut client=imap::Client::new(tls);
+    let mut client=imap::Client::new(idle_watch::BoundedTls::new(tls));
     client.read_greeting().context("IMAP server greeting failed")?;
     if a.auth_kind=="password"{
         client.login(&a.username,pw).map_err(|_|anyhow!("IMAP authentication failed; check provider authorization requirements"))

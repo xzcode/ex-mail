@@ -6,6 +6,55 @@ use std::sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}};
 static OAUTH:Mutex<Option<Arc<AtomicBool>>>=Mutex::new(None);
 #[derive(Default)]
 struct SyncJobs(Mutex<std::collections::HashMap<String,Arc<AtomicBool>>>);
+#[derive(Default)]
+struct BatchJob(Mutex<Option<Arc<AtomicBool>>>);
+struct BatchGuard(AppHandle);
+impl Drop for BatchGuard{fn drop(&mut self){if let Ok(mut j)=self.0.state::<BatchJob>().0.lock(){*j=None;}}}
+#[derive(Default)]
+struct IdleJobs(Mutex<std::collections::HashMap<String,Arc<AtomicBool>>>);
+struct IdleGuard{app:AppHandle,id:String}
+impl Drop for IdleGuard{fn drop(&mut self){if let Ok(mut jobs)=self.app.state::<IdleJobs>().0.lock(){jobs.remove(&self.id);}}}
+fn stop_idle_inner(app:&AppHandle,id:&str)->bool{
+    if let Ok(jobs)=app.state::<IdleJobs>().0.lock(){if let Some(flag)=jobs.get(id){flag.store(true,Ordering::Release);return true}}
+    false
+}
+#[tauri::command]
+fn stop_idle(app:AppHandle,id:String)->bool{stop_idle_inner(&app,&id)}
+#[tauri::command]
+async fn idle_watch(app:AppHandle,id:String)->Result<String,String>{
+    if cfg!(mobile){return Ok("unsupported".into())}
+    let cancel=Arc::new(AtomicBool::new(false));
+    {
+        let state=app.state::<IdleJobs>();
+        let mut jobs=state.0.lock().map_err(|_|"Idle state unavailable".to_string())?;
+        if jobs.contains_key(&id){return Err("Inbox listener already active".into())}
+        jobs.insert(id.clone(),cancel.clone());
+    }
+    let guard=IdleGuard{app:app.clone(),id:id.clone()};
+    let handle=app.clone();
+    work(app,move|s|{
+        let _guard=guard;
+        // A malformed server response in the legacy IMAP library may panic.
+        // The worker is isolated and only a generic error is returned.
+        let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||s.watch_inbox(&id,&cancel,|event|{
+            if cancel.load(Ordering::Acquire){return}
+            let name=match event{mail_ex_core::IdleEvent::Watching=>"idle-watching",mail_ex_core::IdleEvent::Changed=>"idle-changed"};
+            let _=handle.emit_to("main",name,&id);
+        })));
+        if cancel.load(Ordering::Acquire){return Ok("stopped".into())}
+        match result{
+            Ok(Ok(mail_ex_core::IdleOutcome::Unsupported))=>Ok("unsupported".into()),
+            Ok(Ok(mail_ex_core::IdleOutcome::Stopped))=>Ok("stopped".into()),
+            _=>anyhow::bail!("Inbox listener disconnected; polling fallback is available")
+        }
+    }).await
+}
+#[tauri::command]
+fn cancel_batch(app:AppHandle)->Result<bool,String>{
+    let state=app.state::<BatchJob>();
+    let job=state.0.lock().map_err(|_|"Batch state unavailable".to_string())?;
+    if let Some(flag)=job.as_ref(){flag.store(true,Ordering::Release);Ok(true)}else{Ok(false)}
+}
 struct SyncGuard{app:AppHandle,id:String}
 impl Drop for SyncGuard{
     fn drop(&mut self){if let Ok(mut jobs)=self.app.state::<SyncJobs>().0.lock(){jobs.remove(&self.id);}}
@@ -74,9 +123,17 @@ fn cancel_oauth()->Result<(),String>{
     Ok(())
 }
 #[tauri::command]
-async fn update_account(app:AppHandle,id:String,account:NewAccount)->Result<Account,String>{work(app,move|s|s.update_account(&id,account)).await}
+async fn update_account(app:AppHandle,id:String,account:NewAccount)->Result<Account,String>{
+    let guard=folder_guard(&app,&id)?;
+    let handle=app.clone();
+    work(app,move|s|{let _guard=guard;let updated=s.update_account(&id,account)?;stop_idle_inner(&handle,&id);Ok(updated)}).await
+}
 #[tauri::command]
-async fn remove_account(app:AppHandle,id:String)->Result<(),String>{work(app,move|s|s.remove_account(&id)).await}
+async fn remove_account(app:AppHandle,id:String)->Result<(),String>{
+    let guard=folder_guard(&app,&id)?;
+    let handle=app.clone();
+    work(app,move|s|{let _guard=guard;s.remove_account(&id)?;stop_idle_inner(&handle,&id);Ok(())}).await
+}
 #[tauri::command]
 async fn list_folders(app:AppHandle)->Result<Vec<Folder>,String>{work(app,|s|s.folders()).await}
 // Folder operations share the active-account gate with sync.
@@ -139,13 +196,40 @@ async fn list_conversation(app:AppHandle,id:i64,offset:u32)->Result<Vec<Summary>
 #[tauri::command]
 async fn get_message(app:AppHandle,id:i64)->Result<Mail,String>{work(app,move|s|s.message(id)).await}
 #[tauri::command]
-async fn set_seen(app:AppHandle,id:i64,seen:bool)->Result<(),String>{work(app,move|s|s.set_seen(id,seen)).await}
+async fn set_seen(app:AppHandle,id:i64,seen:bool)->Result<(),String>{
+    let handle=app.clone();work(app,move|s|{let _guard=folder_guard(&handle,&s.message_account(id)?).map_err(anyhow::Error::msg)?;s.set_seen(id,seen)}).await
+}
 #[tauri::command]
-async fn set_starred(app:AppHandle,id:i64,starred:bool)->Result<(),String>{work(app,move|s|s.set_starred(id,starred)).await}
+async fn set_starred(app:AppHandle,id:i64,starred:bool)->Result<(),String>{
+    let handle=app.clone();work(app,move|s|{let _guard=folder_guard(&handle,&s.message_account(id)?).map_err(anyhow::Error::msg)?;s.set_starred(id,starred)}).await
+}
 #[tauri::command]
-async fn move_message(app:AppHandle,id:i64,destination:String)->Result<(),String>{work(app,move|s|s.move_message(id,&destination)).await}
+async fn move_message(app:AppHandle,id:i64,destination:String)->Result<mail_ex_core::MoveOutcome,String>{
+    let handle=app.clone();work(app,move|s|{let _guard=folder_guard(&handle,&s.message_account(id)?).map_err(anyhow::Error::msg)?;s.move_message(id,&destination)}).await
+}
 #[tauri::command]
-async fn batch_messages(app:AppHandle,ids:Vec<i64>,operation:String,destination:Option<String>)->Result<BatchReport,String>{work(app,move|s|s.batch(ids,&operation,destination)).await}
+async fn batch_messages(app:AppHandle,ids:Vec<i64>,operation:String,destination:Option<String>)->Result<BatchReport,String>{
+    let cancel=Arc::new(AtomicBool::new(false));
+    {
+        let state=app.state::<BatchJob>();
+        let mut active=state.0.lock().map_err(|_|"Batch state unavailable".to_string())?;
+        if active.is_some(){return Err("A batch is already active".into())}
+        *active=Some(cancel.clone());
+    }
+    let batch_guard=BatchGuard(app.clone());
+    let handle=app.clone();
+    work(app,move|s|{
+        let _batch_guard=batch_guard;
+        let mut accounts:Vec<_>=ids.iter().filter_map(|id|s.message_account(*id).ok()).collect();
+        accounts.sort();accounts.dedup();
+        let mut guards=Vec::new();
+        for id in accounts{guards.push(folder_guard(&handle,&id).map_err(anyhow::Error::msg)?);}
+        s.batch_controlled(ids,&operation,destination,|done,total|{
+            let _=handle.emit_to("main","batch-progress",(done,total));
+            !cancel.load(Ordering::Acquire)
+        })
+    }).await
+}
 #[tauri::command]
 async fn list_drafts(app:AppHandle)->Result<Vec<Draft>,String>{work(app,|s|s.drafts()).await}
 #[tauri::command]
@@ -420,6 +504,8 @@ pub fn run(){
         app.manage(windows::ReaderWindows::default());
         app.manage(lifecycle::DeliveryGate::default());
         app.manage(SyncJobs::default());
+        app.manage(BatchJob::default());
+        app.manage(IdleJobs::default());
         #[cfg(desktop)]
         if let Err(_error)=lifecycle::install(app.handle()){eprintln!("Mail EX system tray unavailable");}
         let reminder_dir=dir.clone();
@@ -441,7 +527,7 @@ pub fn run(){
             std::thread::sleep(std::time::Duration::from_secs(5));
         });
         Ok(())
-    }).invoke_handler(tauri::generate_handler![list_accounts,add_account,authorize_account,cancel_oauth,update_account,remove_account,list_folders,refresh_folders,create_folder,rename_folder,delete_folder,test_account,sync_account,cancel_sync,platform_mobile,list_messages,list_conversation,get_message,set_seen,set_starred,move_message,batch_messages,list_drafts,get_draft,save_draft,delete_draft,compose_from,attachment_preview,attachment_save,send_mail,list_contacts,save_contact,delete_contact,list_templates,save_template,delete_template,list_saved_searches,save_search,delete_search,list_rules,save_rule,delete_rule,preview_rule,apply_rule,list_labels,message_labels,list_outbox,enqueue_mail,dispatch_outbox,cancel_outbox,mark_interrupted_outbox,copy_outbox,delete_outbox,storage_stats,pending_storage,import_mail_files,export_mail_eml,export_mail_mbox,delete_local_mail,import_contacts_csv,export_contacts_csv,import_accounts_json,export_accounts_json,cache_preview,clear_cache,optimize_storage,create_backup,restore_backup,copy_storage,add_pop_account,list_calendar_events,save_calendar_event,delete_calendar_event,list_calendar_sources,add_calendar_source,remove_calendar_source,sync_calendar,import_calendar_ics,export_calendar_ics,message_invitations,add_invitation,invitation_reply,meeting_invitation,notification_enabled,set_notifications,windows::open_compose_window,windows::close_compose_window,windows::open_reader_window,windows::reader_snapshot,windows::frontend_ready,lifecycle::tray_available,lifecycle::hide_main_to_tray,lifecycle::quit_desktop]).run(tauri::generate_context!()).expect("Mail EX desktop startup failed");
+    }).invoke_handler(tauri::generate_handler![list_accounts,add_account,authorize_account,cancel_oauth,update_account,remove_account,list_folders,refresh_folders,create_folder,rename_folder,delete_folder,test_account,sync_account,cancel_sync,idle_watch,stop_idle,cancel_batch,platform_mobile,list_messages,list_conversation,get_message,set_seen,set_starred,move_message,batch_messages,list_drafts,get_draft,save_draft,delete_draft,compose_from,attachment_preview,attachment_save,send_mail,list_contacts,save_contact,delete_contact,list_templates,save_template,delete_template,list_saved_searches,save_search,delete_search,list_rules,save_rule,delete_rule,preview_rule,apply_rule,list_labels,message_labels,list_outbox,enqueue_mail,dispatch_outbox,cancel_outbox,mark_interrupted_outbox,copy_outbox,delete_outbox,storage_stats,pending_storage,import_mail_files,export_mail_eml,export_mail_mbox,delete_local_mail,import_contacts_csv,export_contacts_csv,import_accounts_json,export_accounts_json,cache_preview,clear_cache,optimize_storage,create_backup,restore_backup,copy_storage,add_pop_account,list_calendar_events,save_calendar_event,delete_calendar_event,list_calendar_sources,add_calendar_source,remove_calendar_source,sync_calendar,import_calendar_ics,export_calendar_ics,message_invitations,add_invitation,invitation_reply,meeting_invitation,notification_enabled,set_notifications,windows::open_compose_window,windows::close_compose_window,windows::open_reader_window,windows::reader_snapshot,windows::frontend_ready,lifecycle::tray_available,lifecycle::hide_main_to_tray,lifecycle::quit_desktop]).run(tauri::generate_context!()).expect("Mail EX desktop startup failed");
 }
 
 #[cfg(mobile)]

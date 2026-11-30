@@ -17,6 +17,17 @@ fn tls_imap_and_smtp_roundtrip() {
         smtp_starttls:false, color:"#3469c7".into(), signature:"".into(),
     }).unwrap();
     store.test_account(&account.id).unwrap();
+    // Actual TLS IDLE notification followed by DONE and clean termination.
+    let stop=std::sync::atomic::AtomicBool::new(false);
+    let mut changes=0;
+    let outcome=store.watch_inbox(&account.id,&stop,|event|{
+        if event==mail_ex_core::IdleEvent::Changed{
+            changes+=1;if changes==2{stop.store(true,std::sync::atomic::Ordering::Release)}
+        }
+    }).unwrap();
+    assert_eq!(outcome,mail_ex_core::IdleOutcome::Stopped);
+    assert_eq!(changes,2);
+
     // Cancel after a fetch but before the active folder transaction commits.
     let stopped=store.sync_account_controlled(&account.id,None,false,|p|!(p.phase=="fetching"&&p.processed>0)).unwrap();
     assert!(stopped.cancelled);assert_eq!(stopped.added,0);assert_eq!(stopped.folders,0);
@@ -66,8 +77,15 @@ fn tls_imap_and_smtp_roundtrip() {
     let draft_id=store.save_draft(None,reply).unwrap();
     assert_eq!(store.drafts().unwrap().len(),1);
     store.delete_draft(&draft_id).unwrap();
+    let label=store.save_rule(mail_ex_core::MailRule{name:"Inbox move label".into(),account_id:Some(account.id.clone()),subject:"Fixture message".into(),label:"Keep me".into(),enabled:true,..Default::default()}).unwrap();
+    store.apply_rule(&label.id).unwrap();
+    assert_eq!(store.message_labels(id).unwrap(),vec!["Keep me"]);
     let batch=store.batch(vec![id,id,i64::MAX],"archive",None).unwrap();
     assert_eq!(batch.succeeded,vec![id]);
+    assert_eq!(batch.connections,1);
+    assert!(batch.warnings.is_empty());
+    assert_eq!(store.message(id).unwrap().summary.folder,"Archive");
+    assert_eq!(store.message_labels(id).unwrap(),vec!["Keep me"]);
     assert_eq!(batch.failed.len(),1);
     assert_eq!(batch.failed[0].id,i64::MAX);
     assert!(store.messages(None,Some("INBOX".into()),false,false,"",0).unwrap().is_empty());
@@ -122,10 +140,17 @@ fn tls_imap_and_smtp_roundtrip() {
     let report=store.batch(ids.clone(),"unread",None).unwrap();
     assert_eq!(report.succeeded,ids);
     assert!(report.failed.is_empty());
+    assert_eq!(report.connections,1);
     assert!(!store.message(archived_id).unwrap().summary.seen);
     assert!(!store.message(sent_id).unwrap().summary.seen);
     let report=store.batch(ids.clone(),"star",None).unwrap();
     assert_eq!(report.succeeded,ids);
+    assert_eq!(report.connections,1);
+    let cancelled_batch=store.batch_controlled(ids.clone(),"unstar",None,|done,_|done<1).unwrap();
+    assert!(cancelled_batch.cancelled);
+    assert_eq!(cancelled_batch.succeeded,vec![ids[0]]);
+    assert_eq!(cancelled_batch.skipped,vec![ids[1]]);
+    store.set_starred(ids[0],true).unwrap();
     assert!(store.message(sent_id).unwrap().summary.starred);
     let report=store.batch(vec![archived_id],"trash",None).unwrap();
     assert_eq!(report.succeeded,vec![archived_id]);
@@ -155,20 +180,27 @@ fn tls_imap_and_smtp_roundtrip() {
     let fixture_db=rusqlite::Connection::open(dir.path().join("mail.sqlite3")).unwrap();
     fixture_db.execute("INSERT INTO rule_labels(message_id,rule_id) VALUES(?,?)",rusqlite::params![cached.id,rule.id]).unwrap();
     drop(fixture_db);
-    assert_eq!(store.message_labels(cached.id).unwrap(),vec!["Folder label"]);
+    assert_eq!(store.message_labels(cached.id).unwrap(),vec!["Folder label","Keep me"]);
     let saved=store.save_search(mail_ex_core::SavedSearch{name:"Folder search".into(),account_id:Some(account.id.clone()),mode:"folder".into(),folder:parent.clone(),..Default::default()}).unwrap();
     let renamed=store.rename_folder(&account.id,&parent,"新归档").unwrap();
     assert!(renamed.warning.is_none());
     let renamed=renamed.folder.unwrap();
     assert_eq!(store.message(cached.id).unwrap().summary.folder,renamed);
-    assert_eq!(store.message_labels(cached.id).unwrap(),vec!["Folder label"]);
+    assert_eq!(store.message_labels(cached.id).unwrap(),vec!["Folder label","Keep me"]);
     assert_eq!(store.saved_searches().unwrap().iter().find(|s|s.id==saved.id).unwrap().folder,renamed);
 
     assert_eq!(store.sync_account(&account.id,Some(renamed.clone()),false).unwrap().added,0);
     assert!(store.folders().unwrap().iter().all(|f|f.name!=parent));
-    store.move_message(cached.id,"Trash").unwrap();
+    let moved=store.move_message(cached.id,"Trash").unwrap();
+    assert!(moved.identity_preserved);assert!(moved.warning.is_none());
+    assert_eq!(store.message_labels(cached.id).unwrap(),vec!["Folder label","Keep me"]);
     assert!(store.delete_folder(&account.id,&renamed).unwrap().warning.is_none());
     assert!(store.folders().unwrap().iter().all(|f|f.name!=renamed));
+    let no_mapping=store.create_folder(&account.id,None,"NoMapping").unwrap().folder.unwrap();
+    let moved=store.move_message(cached.id,&no_mapping).unwrap();
+    assert!(!moved.identity_preserved);assert!(moved.warning.is_some());
+    assert!(store.message(cached.id).is_err());
+    assert_eq!(store.sync_account(&account.id,Some(no_mapping),false).unwrap().added,1);
 
 }
 

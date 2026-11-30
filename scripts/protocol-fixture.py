@@ -96,7 +96,7 @@ class IMAP(Handler):
             ok = True
             with LOCK:
                 if cmd == "CAPABILITY":
-                    self.line("* CAPABILITY IMAP4rev1 MOVE UIDPLUS")
+                    self.line("* CAPABILITY IMAP4rev1 MOVE UIDPLUS IDLE")
                 elif cmd == "LOGIN":
                     ok = args == ["fixture@example.invalid", "fixture-only-secret"]
                 elif cmd == "LIST":
@@ -203,11 +203,19 @@ class IMAP(Handler):
                             ok = False
                         else:
                             seq = list(box).index(uid)+1
-                            MAILBOXES[dest][UIDNEXTS[dest]] = box.pop(uid)
+                            target_uid = UIDNEXTS[dest]
+                            MAILBOXES[dest][target_uid] = box.pop(uid)
                             UIDNEXTS[dest] += 1
+                            if dest != "NoMapping":
+                                self.line(f"* OK [COPYUID 100 {uid} {target_uid}] Moved")
                             self.line(f"* {seq} EXPUNGE")
                     else:
                         ok = False
+                elif cmd == "IDLE":
+                    self.line("+ idling")
+                    self.line(f"* {len(MAILBOXES[selected])} EXISTS")
+                    done = self.rfile.readline()
+                    ok = done.strip().upper() == b"DONE"
                 elif cmd == "LOGOUT":
                     self.line("* BYE Local fixture")
                     self.line(f"{tag} OK Logout")

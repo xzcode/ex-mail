@@ -37,3 +37,7 @@ The script initializes native projects with the locked Tauri CLI and selects the
 ## 2026-11-30 follow-up
 
 The shared folder-management UI and persistent IMAP UID checkpoints are now implemented and pass local TLS protocol tests and Linux builds. These changes are available to the mobile entry but have not been tested on native devices. Android SDK/NDK not found on the four inspected Linux hosts (Tokyo, Guangzhou, Shanghai, Seoul); no mobile Actions runs recorded. Run the existing [manual Mobile preview builds workflow](https://github.com/xzcode/mail-ex/actions/workflows/mobile-packages.yml) for Android ARM64 or iOS, with actual artifact and device validation before publication. Do not bypass dispatch restrictions. Schema v10 is not backward-readable by earlier builds; keep backups.
+
+## Shared batch updates
+
+The shared mutation engine now reuses IMAP connections during batch operations, supports cooperative cancellation/progress and preserves mapped MOVE labels. Desktop-only IMAP IDLE listener is intentionally unavailable on native mobile until lifecycle/suspend/resume support is tested. No Android or iOS artifact has been built yet.

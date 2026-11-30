@@ -52,6 +52,44 @@ const searchInput=ref<HTMLInputElement|null>(null)
 const t=(en:string,cn:string)=>zh.value?cn:en
 const theme=ref(localStorage.getItem('theme')||'system')
 const autoMinutes=ref(Math.max(0,Number(localStorage.getItem('autoMinutes')||0)||0))
+const idleEnabled=ref(localStorage.getItem('idleEnabled')==='on')
+const idleStates=ref<Record<string,'connecting'|'watching'|'fallback'>>({})
+const idleActive=new Set<string>(),idlePending=new Set<string>(),idleRetry=new Map<string,number>()
+let idleMounted=false,unlistenIdleWatch:UnlistenFn|undefined,unlistenIdleChange:UnlistenFn|undefined
+const idleCount=computed(()=>Object.values(idleStates.value).filter(v=>v==='watching').length)
+const idleFallbackCount=computed(()=>Object.values(idleStates.value).filter(v=>v==='fallback').length)
+const pollingMinutes=computed(()=>autoMinutes.value>0?autoMinutes.value:idleEnabled.value&&!nativeMobile.value?5:0)
+function stopIdleWatches(){
+  idlePending.clear();idleRetry.clear();idleStates.value={}
+  for(const id of idleActive)void api.stopIdle(id).catch(()=>{})
+}
+function refreshIdleWatches(){
+  if(!idleMounted||nativeMobile.value||detachedCompose)return
+  if(!idleEnabled.value){if(idleActive.size||Object.keys(idleStates.value).length)stopIdleWatches();return}
+  const desired=new Set(accounts.value.filter(a=>isImap(a)).map(a=>a.id))
+  for(const id of Object.keys(idleStates.value))if(!desired.has(id)){delete idleStates.value[id];idleRetry.delete(id);idlePending.delete(id)}
+  for(const id of idleActive)if(!desired.has(id))void api.stopIdle(id).catch(()=>{})
+  for(const id of desired){
+    if(idleActive.has(id)||(idleRetry.get(id)||0)>Date.now())continue
+    idleActive.add(id);idleStates.value[id]='connecting'
+    void api.idleWatch(id).then(result=>{
+      if(!idleEnabled.value||!idleMounted||!accounts.value.some(a=>a.id===id))return
+      if(result==='unsupported'){idleStates.value[id]='fallback';idleRetry.set(id,Date.now()+30*60000)}
+      else{delete idleStates.value[id];idleRetry.delete(id)}
+    }).catch(()=>{
+      if(idleEnabled.value&&idleMounted&&accounts.value.some(a=>a.id===id)){
+        idleStates.value[id]='fallback';idleRetry.set(id,Date.now()+5*60000)
+      }
+    }).finally(()=>{idleActive.delete(id)})
+  }
+}
+watch(idleEnabled,v=>{localStorage.setItem('idleEnabled',v?'on':'off');if(v)refreshIdleWatches();else stopIdleWatches()})
+const batchProgress=ref<{done:number;total:number}|null>(null),batchCancelRequested=ref(false)
+let unlistenBatchProgress:UnlistenFn|undefined
+async function cancelBatch(){
+  batchCancelRequested.value=true
+  try{await api.cancelBatch()}catch(e){error.value=errorText(e);batchCancelRequested.value=false}
+}
 const navWidth=ref(Number(localStorage.getItem('navWidth'))||234), listWidth=ref(Number(localStorage.getItem('listWidth'))||355)
 watch(language,v=>localStorage.setItem('language',v))
 watch(separateCompose,v=>localStorage.setItem('separateCompose',v?'on':'off'))
@@ -188,11 +226,14 @@ async function applyBatch(operation:BatchOperation){
   if(operation==='move'&&!dest)return
   if(['move','archive','trash'].includes(operation)&&!confirm(t('Apply this server-side operation to the selected messages?','对所选邮件执行此服务器操作？')))return
   await run(async()=>{
-    const report=await api.batch(ids,operation,dest)
-    await refreshAccounts();await load(true,true)
-    batchIds.value=report.failed.map(f=>f.id).filter(id=>messages.value.some(m=>m.id===id))
-    status.value=t('Succeeded: ','成功：')+report.succeeded.length+' · '+t('Failed: ','失败：')+report.failed.length
-    if(report.failed.length)error.value=report.failed.map(f=>'#'+f.id+': '+f.reason).join('\n')
+    batchProgress.value={done:0,total:ids.length};batchCancelRequested.value=false
+    try{
+      const report=await api.batch(ids,operation,dest)
+      await refreshAccounts();await load(true,true)
+      batchIds.value=[...report.failed.map(f=>f.id),...report.skipped].filter(id=>messages.value.some(m=>m.id===id))
+      status.value=(report.cancelled?t('Batch stopped. ','批量操作已停止。'):'')+t('Succeeded: ','成功：')+report.succeeded.length+' · '+t('Failed: ','失败：')+report.failed.length+' · '+t('Skipped: ','未执行：')+report.skipped.length+' · '+t('IMAP connections: ','IMAP 连接：')+report.connections
+      if(report.failed.length||report.warnings.length)error.value=[...report.failed,...report.warnings].map(f=>'#'+f.id+': '+f.reason).join('\n')
+    }finally{batchProgress.value=null;batchCancelRequested.value=false}
   })
 }
 function startOAuth(account?:Account){
@@ -372,8 +413,8 @@ async function saveAccount(){await run(async()=>{
   form.value=blankAccount();dialog.value=null;await refreshAccounts();view(a.id,'folder');status.value=t('Account saved. Test or sync to verify access.','账号已保存，请测试连接或同步。')
 })}
 async function testAccount(){const id=accountId.value;if(id)await run(async()=>{status.value=await api.test(id)})}
-async function sync(all=false,automatic=false){await run(async()=>{
-  const active=currentAccount.value,targets=(automatic?sendingAccounts.value:active?[active]:sendingAccounts.value).filter(a=>a.auth_kind!=='local')
+async function sync(all=false,automatic=false,onlyAccounts:string[]|null=null,forceFull=false){await run(async()=>{
+  const active=currentAccount.value,targets=(automatic?sendingAccounts.value:active?[active]:sendingAccounts.value).filter(a=>a.auth_kind!=='local'&&(!onlyAccounts||onlyAccounts.includes(a.id)))
   if(!targets.length){if(!automatic&&active?.auth_kind!=='local')newAccount();return}
   const targetFolder=!automatic&&mode.value==='folder'?folderName.value:null
   let total=0,count=0,incremental=0,cancelled=false;const failures:string[]=[]
@@ -384,12 +425,12 @@ async function sync(all=false,automatic=false){await run(async()=>{
       syncingAccount.value=a.id;syncProgress.value=null
       status.value=t('Syncing ','正在同步 ')+a.name
       try{
-        const result=await api.sync(a.id,targetFolder,all,automatic);total+=result.added;count+=result.folders;incremental+=result.incremental_folders
+        const result=await api.sync(a.id,targetFolder,all,automatic&&!forceFull);total+=result.added;count+=result.folders;incremental+=result.incremental_folders
         if(result.cancelled||syncCancelRequested.value){cancelled=true;break}
       }catch(e){failures.push(a.name+': '+errorText(e))}
     }
   }finally{syncingAccount.value=null;syncProgress.value=null;cancelled=cancelled||syncCancelRequested.value;syncCancelRequested.value=false}
-  lastAuto=Date.now()
+  if(!onlyAccounts)lastAuto=Date.now()
   await refreshAccounts();await load(true,true)
   status.value=(cancelled?t('Sync stopped. ','同步已停止。'):'')+t('Synced folders: ','已同步文件夹：')+count+' · '+t('New cached messages: ','新增缓存邮件：')+total+(incremental?' · '+t('Incremental folders: ','增量文件夹：')+incremental:'')
   if(failures.length)error.value=failures.join('\n')
@@ -411,7 +452,8 @@ async function moveTo(name:string){
   const m=selected.value;const dest=selectedFolders.value.find(f=>f.name===name);if(!m||!dest)return
   if(!confirm(t('Move the message to ','将邮件移动至 ')+folderLabel(dest)+'?'))return
   await run(async()=>{
-    await api.move(m.id,name);selected.value=null;await load()
+    const result=await api.move(m.id,name);selected.value=null;await load()
+    if(result.warning)error.value=result.warning
     status.value=t('Moved on server.','已在服务器移动。')
     try{await api.sync(m.account_id,name,false);await refreshAccounts();await load()}
     catch(e){error.value=t('Move succeeded, but destination refresh failed: ','移动成功，但目标文件夹刷新失败：')+errorText(e)}
@@ -603,6 +645,16 @@ onMounted(async()=>{
       unlistenTraySync=await listen('tray-sync',()=>{if(!busy.value&&!dialog.value&&!settingsPanel.value&&!organizerTab.value&&!dataPanel.value&&!calendarPanel.value)void sync();else status.value=t('Close the active dialog or finish the operation before syncing.','请关闭当前对话框或完成操作后再同步。')})
       unlistenTrayQuit=await listen('tray-quit',()=>{void requestDesktopClose(true)})
       }
+      unlistenBatchProgress=await listen<[number,number]>('batch-progress',e=>{
+        if(!batchProgress.value)return
+        batchProgress.value={done:e.payload[0],total:e.payload[1]}
+        if(batchCancelRequested.value)void api.cancelBatch().catch(()=>{})
+      })
+      if(!nativeMobile.value){
+        unlistenIdleWatch=await listen<string>('idle-watching',e=>{if(idleEnabled.value&&idleActive.has(e.payload))idleStates.value[e.payload]='watching'})
+        unlistenIdleChange=await listen<string>('idle-changed',e=>{if(idleEnabled.value&&idleActive.has(e.payload))idlePending.add(e.payload)})
+        idleMounted=true;refreshIdleWatches()
+      }
       unlistenSyncProgress=await listen<[string,SyncProgress]>('sync-progress',e=>{
         const [id,p]=e.payload;if(syncingAccount.value!==id)return
         syncProgress.value=p
@@ -611,13 +663,19 @@ onMounted(async()=>{
       unlistenOutbox=await listen<string>('outbox-changed',()=>{void refreshOutbox().catch(e=>{error.value=errorText(e)})})
       unlistenDrafts=await listen('drafts-changed',()=>{void refreshDrafts().catch(e=>{error.value=errorText(e)})})
       unlistenReminder=await listen<number>('calendar-reminder',e=>{status.value=t('Calendar reminders: ','日程提醒：')+e.payload})
-      timer=window.setInterval(()=>{if(autoMinutes.value>0&&!busy.value&&!loading.value&&!dialog.value&&!folderDialog.value&&!organizerTab.value&&!dataPanel.value&&!calendarPanel.value&&!settingsPanel.value&&Date.now()-lastAuto>=autoMinutes.value*60000)void sync(false,true)},15000)
+      timer=window.setInterval(()=>{
+        refreshIdleWatches()
+        if(busy.value||loading.value||dialog.value||folderDialog.value||organizerTab.value||dataPanel.value||calendarPanel.value||settingsPanel.value)return
+        if(idleEnabled.value&&!nativeMobile.value&&idlePending.size){
+          const ids=[...idlePending];idlePending.clear();void sync(false,true,ids,true)
+        }else if(pollingMinutes.value>0&&Date.now()-lastAuto>=pollingMinutes.value*60000)void sync(false,true)
+      },5000)
     }
     await api.frontendReady()
   }catch(e){error.value=errorText(e);if(detachedCompose)startupError.value=error.value}
   draftTimer=window.setInterval(()=>{if(autosave.value&&dialog.value==='compose'&&dirty.value&&!busy.value&&!closePrompt.value)void run(()=>persistDraft(false))},5000)
 })
-onUnmounted(()=>{narrowScreen.removeEventListener('change',updateCompactLayout);unlistenSyncProgress?.();if(timer!==undefined)clearInterval(timer);if(draftTimer!==undefined)clearInterval(draftTimer);unlistenOutbox?.();unlistenReminder?.();unlistenDrafts?.();unlistenClose?.();unlistenTraySync?.();unlistenTrayQuit?.();window.removeEventListener('storage',preferenceChanged);window.removeEventListener('keydown',keyboard)})
+onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlistenIdleChange?.();unlistenBatchProgress?.();narrowScreen.removeEventListener('change',updateCompactLayout);unlistenSyncProgress?.();if(timer!==undefined)clearInterval(timer);if(draftTimer!==undefined)clearInterval(draftTimer);unlistenOutbox?.();unlistenReminder?.();unlistenDrafts?.();unlistenClose?.();unlistenTraySync?.();unlistenTrayQuit?.();window.removeEventListener('storage',preferenceChanged);window.removeEventListener('keydown',keyboard)})
 </script>
 
 <template>
@@ -780,7 +838,7 @@ onUnmounted(()=>{narrowScreen.removeEventListener('change',updateCompactLayout);
     <button :class="{active:calendarPanel}" @click="calendarPanel=true" :disabled="busy"><span>▦</span>{{t('Calendar','日历')}}</button>
     <button :class="{active:settingsPanel}" @click="settingsPanel=true" :disabled="busy"><span>⚙</span>{{t('Settings','设置')}}</button>
   </nav>
-  <footer v-if="!detachedCompose" v-show="!compactLayout||busy||status||error" role="status"><span>{{busy?t('Working…','处理中…'):t('Ready','就绪')}}</span><span>{{status}}</span><span v-if="syncingAccount" class="sync-progress">{{syncCancelRequested?t('Stopping after the current operation…','正在等待当前操作结束…'):syncProgressText}}</span><button v-if="syncingAccount" class="sync-cancel" :disabled="syncCancelRequested" @click="cancelSync">{{t('Cancel sync','取消同步')}}</button><span class="error" v-if="error">{{error}}</span></footer>
+  <footer v-if="!detachedCompose" v-show="!compactLayout||busy||status||error" role="status"><span>{{busy?t('Working…','处理中…'):t('Ready','就绪')}}</span><span>{{status}}</span><span v-if="syncingAccount" class="sync-progress">{{syncCancelRequested?t('Stopping after the current operation…','正在等待当前操作结束…'):syncProgressText}}</span><button v-if="syncingAccount" class="sync-cancel" :disabled="syncCancelRequested" @click="cancelSync">{{t('Cancel sync','取消同步')}}</button><span v-if="batchProgress" class="sync-progress">{{t('Batch: ','批量：')}}{{batchProgress.done}}/{{batchProgress.total}}</span><button v-if="batchProgress" class="sync-cancel" :disabled="batchCancelRequested" @click="cancelBatch">{{batchCancelRequested?t('Stopping…','正在停止…'):t('Cancel batch','取消批量操作')}}</button><span class="error" v-if="error">{{error}}</span></footer>
   <div v-if="detachedCompose&&startupError" class="empty reading-empty"><p class="error">{{startupError}}</p><button @click="closeDetachedCompose">{{t('Close','关闭')}}</button></div>
   <div class="overlay" v-if="dialog" :inert="closePrompt!==null" @click.self="closeDialog">
     <form v-if="dialog==='account'" class="modal" @submit.prevent="saveAccount">
@@ -863,7 +921,9 @@ onUnmounted(()=>{narrowScreen.removeEventListener('change',updateCompactLayout);
         <button @click="resetLayout">{{t('Reset layout','重置布局')}}</button>
       </div>
       <div class="data-section"><h3>{{t('Mail behavior','邮件行为')}}</h3>
-        <label>{{t('Automatic inbox sync interval (minutes; 0 = manual)','自动同步间隔（分钟；0 为手动）')}}<input v-model.number="autoMinutes" type="number" min="0" step="1" @blur="autoMinutes=Math.max(0,Math.floor(Number(autoMinutes)||0))"></label>
+        <label v-if="!nativeMobile" class="inline-label"><input type="checkbox" v-model="idleEnabled">{{t('Real-time inbox updates (IMAP IDLE)','实时收件（IMAP IDLE）')}}</label>
+        <p v-if="!nativeMobile&&idleEnabled" class="hint">{{t('Listening: ','监听中：')}}{{idleCount}} · {{t('Polling fallback: ','轮询回退：')}}{{idleFallbackCount}} · {{t('If no polling interval is configured, fallback polling runs every five minutes. IDLE works while Mail EX is running.','未配置轮询间隔时自动回退为五分钟轮询。实时收件仅在 Mail EX 运行期间有效。')}}</p>
+        <label>{{t('Automatic inbox sync interval (minutes; 0 = manual unless IDLE enabled)','自动同步间隔（分钟；0 为手动，除非启用 IDLE）')}}<input v-model.number="autoMinutes" type="number" min="0" step="1" @blur="autoMinutes=Math.max(0,Math.floor(Number(autoMinutes)||0))"></label>
         <p class="hint">{{t('Automatic sync uses recent IMAP UID checkpoints; the next polling run after 15 minutes performs full reconciliation. Manual Sync always reconciles all flags and deletions.','自动同步使用近期 IMAP UID 检查点；完整校验满 15 分钟后，由下一次轮询再次执行完整校验。手动同步始终完整校验标记和删除。')}}</p>
         <label v-if="!compactLayout" class="inline-label"><input type="checkbox" v-model="separateCompose">{{t('Open new compose in an independent window','默认使用独立邮件撰写窗口')}}</label>
         <label class="inline-label"><input type="checkbox" v-model="autosave">{{t('Automatically save drafts','自动保存草稿')}}</label>

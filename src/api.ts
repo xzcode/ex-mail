@@ -21,7 +21,8 @@ export interface LabelCount { name:string; total:number; unread:number }
 export interface RuleReport { matches:number; newly_labeled:number }
 export interface OutboxItem { id:string; account_id:string; recipients:string; subject:string; due_at:number; state:'queued'|'sending'|'accepted'|'uncertain'|'canceled'; detail:string; sent_copy:string; created_at:number; updated_at:number }
 export type BatchOperation='read'|'unread'|'star'|'unstar'|'move'|'archive'|'trash'
-export interface BatchReport { succeeded:number[]; failed:{id:number;reason:string}[] }
+export interface BatchReport { succeeded:number[]; failed:{id:number;reason:string}[]; warnings:{id:number;reason:string}[]; skipped:number[]; cancelled:boolean; connections:number }
+export interface MoveOutcome { identity_preserved:boolean; warning:string|null }
 export interface FolderChange { folder:string|null; warning:string|null }
 export interface Folder { account_id:string; name:string; label:string; kind:string; available:boolean; total:number; unread:number }
 export interface Summary { id:number; account_id:string; sender:string; subject:string; timestamp:number; seen:boolean; folder:string; starred:boolean; thread_key:string; thread_count:number; attachment_count:number }
@@ -57,7 +58,10 @@ export const api = {
   seen: (id:number,seen:boolean) => invoke<void>('set_seen',{id,seen}),
   star: (id:number,starred:boolean) => invoke<void>('set_starred',{id,starred}),
   batch: (ids:number[],operation:BatchOperation,destination:string|null=null) => invoke<BatchReport>('batch_messages',{ids,operation,destination}),
-  move: (id:number,destination:string) => invoke<void>('move_message',{id,destination}),
+  move: (id:number,destination:string) => invoke<MoveOutcome>('move_message',{id,destination}),
+  cancelBatch: () => invoke<boolean>('cancel_batch'),
+  idleWatch: (id:string) => invoke<'stopped'|'unsupported'>('idle_watch',{id}),
+  stopIdle: (id:string) => invoke<boolean>('stop_idle',{id}),
   drafts: () => invoke<Draft[]>('list_drafts'),
   draft: (id:string) => invoke<Draft>('get_draft',{id}),
   saveDraft: (id:string|null,mail:Compose) => invoke<string>('save_draft',{id,mail}),
