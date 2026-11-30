@@ -1,0 +1,11 @@
+{
+  "identifier": "com.xzcode.mailex",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Mail EX"
+      }
+    ]
+  }
+}

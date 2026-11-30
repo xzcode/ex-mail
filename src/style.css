@@ -209,3 +209,54 @@
 .conversation-row.active{background:var(--active);opacity:1;color:var(--accent)}
 .conversation-subject,.conversation-row small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conversation-row time,.conversation-row small{font-size:11px;color:var(--muted)}
+
+/* Compact handset layout uses the same native IPC and local mail state. */
+.sync-progress{overflow-wrap:anywhere}
+.sync-cancel{min-height:24px;padding:3px 8px;font-size:12px;flex-shrink:0}
+.mobile-tabs,.mobile-reader-back,.mobile-menu{display:none}
+.compact-layout{grid-template-rows:auto minmax(0,1fr) auto auto;height:100dvh}
+.compact-layout .top{flex-wrap:wrap;gap:7px;padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left))}
+.compact-layout .brand{flex:1}
+.compact-layout .mobile-menu{display:inline-flex;align-items:center;justify-content:center;font-size:19px;min-height:42px;width:42px}
+.compact-layout .search{order:3;flex:0 0 100%;max-width:none;margin:0}
+.compact-layout .search input{font-size:16px}
+.compact-layout .top-actions{gap:4px}
+.compact-layout .top-actions button{padding:6px 9px}
+.compact-layout .workspace{grid-template-columns:minmax(0,1fr)!important}
+.compact-layout .workspace>.split,.compact-layout .workspace>.navigation,.compact-layout .workspace>.reading{display:none}
+.compact-layout .workspace>.message-list{display:flex}
+.compact-layout.mobile-navigation .workspace>.navigation{display:flex}
+.compact-layout.mobile-navigation .workspace>.message-list,.compact-layout.mobile-reading .workspace>.message-list{display:none}
+.compact-layout.mobile-reading .workspace>.reading{display:flex}
+.compact-layout .mobile-reader-back{display:flex;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bar)}
+.compact-layout .mobile-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:4px max(4px,env(safe-area-inset-right)) 4px max(4px,env(safe-area-inset-left));gap:2px;border-top:1px solid var(--border);background:var(--bar)}
+.compact-layout .mobile-tabs button{display:flex;align-items:center;flex-direction:column;justify-content:center;gap:2px;padding:4px 1px;border:0;background:transparent;font-size:11px;min-height:48px;white-space:nowrap}
+.compact-layout .mobile-tabs button span{font-size:19px;line-height:1}
+.compact-layout .mobile-tabs button.active{color:var(--accent);background:var(--active);font-weight:700}
+.compact-layout .navigation{padding:8px 12px}
+.compact-layout .nav-row,.compact-layout[data-density="compact"] .nav-row{min-height:44px}
+.compact-layout .mail-row,.compact-layout[data-density="compact"] .mail-row{min-height:76px;padding:11px 10px}
+.compact-layout .toolbar,.compact-layout .reader-toolbar{gap:5px}
+.compact-layout button,.compact-layout select{min-height:40px}
+.compact-layout .toolbar button,.compact-layout .reader-toolbar button{min-height:36px}
+.compact-layout .list-head{padding:11px 10px 6px}
+.compact-layout .reading article{padding:15px 12px;overflow-wrap:anywhere}
+.compact-layout .safe-mail-html{max-width:100%;overflow-x:auto}
+.compact-layout .safe-mail-html img{max-width:100%;height:auto}
+.compact-layout .advanced-search,.compact-layout .organizer-fields{grid-template-columns:minmax(0,1fr)}
+.compact-layout .overlay{padding:0;align-items:stretch;justify-content:stretch}
+.compact-layout .overlay>.modal{width:100%;max-width:100%;height:100%;max-height:100dvh;border-radius:0;border:0;overflow-y:auto;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.compact-layout .overlay>.close-confirm-modal{height:auto;max-height:90dvh;margin:auto;max-width:95%;border-radius:9px}
+.compact-layout .modal input,.compact-layout .modal textarea,.compact-layout .modal select{font-size:16px}
+.compact-layout .organizer-grid{grid-template-columns:minmax(0,1fr);max-height:none;min-height:0;overflow:visible}
+.compact-layout .organizer-list{max-height:30vh;border-right:0;border-bottom:1px solid var(--border)}
+.compact-layout .organizer-detail{padding:10px;overflow:visible}
+.compact-layout .data-content{overflow:visible}
+.compact-layout .calendar-grid{grid-template-columns:minmax(0,1fr);overflow:visible;min-height:0}
+.compact-layout footer{flex-wrap:wrap;max-height:24vh;overflow:auto;padding:4px 10px max(4px,env(safe-area-inset-bottom));gap:4px 8px}
+.compact-layout footer button{min-height:30px}
+
+.compact-layout>.top{grid-row:1}
+.compact-layout>.workspace{grid-row:2}
+.compact-layout>footer{grid-row:3;padding:4px 10px}
+.compact-layout>.mobile-tabs{grid-row:4;padding-bottom:max(4px,env(safe-area-inset-bottom))}

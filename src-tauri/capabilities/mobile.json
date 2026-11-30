@@ -1,0 +1,14 @@
+{
+  "identifier": "mobile",
+  "description": "Single mobile mail window",
+  "platforms": [
+    "android",
+    "iOS"
+  ],
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

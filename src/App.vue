@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, type Account, type NewAccount, type Summary, type Mail, type Compose, type Folder, type Draft, type AttachmentPreview, type OutgoingAttachment, type OAuthRequest, type BatchOperation, type SearchFilters, type Contact, type MailTemplate, type SavedSearch, type LabelCount, type OutboxItem, type Invitation } from './api'
+import { api, type Account, type NewAccount, type Summary, type Mail, type Compose, type Folder, type Draft, type AttachmentPreview, type OutgoingAttachment, type OAuthRequest, type BatchOperation, type SearchFilters, type Contact, type MailTemplate, type SavedSearch, type LabelCount, type OutboxItem, type Invitation, type SyncProgress } from './api'
 import {listen,type UnlistenFn} from '@tauri-apps/api/event'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import OrganizerPanel from './components/OrganizerPanel.vue'
@@ -16,6 +16,12 @@ let windowLabel='main'
 try{windowLabel=getCurrentWindow().label}catch{/* browser preview */}
 const detachedCompose=windowLabel.startsWith('compose-')
 const detachedDraftId=detachedCompose?windowLabel.slice('compose-'.length):null
+const narrowScreen=window.matchMedia('(max-width: 949px)')
+const nativeMobile=ref(false)
+const compactLayout=ref(narrowScreen.matches)
+const mobileNav=ref(false)
+function updateCompactLayout(){compactLayout.value=nativeMobile.value||narrowScreen.matches;if(!compactLayout.value)mobileNav.value=false}
+function backToList(){detailGeneration++;selected.value=null;resetConversation();preview.value=null;invitations.value=[];messageLabels.value=[];mobileNav.value=false}
 const language=ref(localStorage.getItem('language')||'system')
 const zh=computed(()=>language.value==='zh'||(language.value==='system'&&navigator.language.toLowerCase().startsWith('zh')))
 const separateCompose=ref(localStorage.getItem('separateCompose')!=='off')
@@ -23,7 +29,19 @@ const density=ref(localStorage.getItem('density')||'comfortable')
 const readerFontSize=ref(Number(localStorage.getItem('readerFontSize')||14))
 const settingsPanel=ref(false)
 const closeToTray=ref(localStorage.getItem('closeToTray')==='on'),trayAvailable=ref(false)
-let unlistenTraySync:UnlistenFn|undefined,unlistenTrayQuit:UnlistenFn|undefined
+let unlistenTraySync:UnlistenFn|undefined,unlistenTrayQuit:UnlistenFn|undefined,unlistenSyncProgress:UnlistenFn|undefined
+const syncingAccount=ref<string|null>(null),syncCancelRequested=ref(false)
+const syncProgress=ref<SyncProgress|null>(null)
+async function cancelSync(){
+  if(!syncingAccount.value)return
+  syncCancelRequested.value=true
+  try{await api.cancelSync(syncingAccount.value)}catch(e){error.value=errorText(e);syncCancelRequested.value=false}
+}
+const syncProgressText=computed(()=>{
+  const p=syncProgress.value;if(!p)return ''
+  const phase={connecting:t('Connecting','正在连接'),discovering:t('Discovering folders','发现文件夹'),scanning:t('Scanning mailbox','扫描邮箱'),fetching:t('Fetching new mail','下载新邮件'),reconciling:t('Reconciling cache','校验缓存')}[p.phase]
+  return [phase,p.folder,p.total>0?p.processed+'/'+p.total:''].filter(Boolean).join(' · ')
+})
 let closingMain=false
 const startupError=ref('')
 async function closeDetachedCompose(){
@@ -126,7 +144,7 @@ function localDate(s:string,next=false):number|null{
   return Number.isFinite(value)?value:null
 }
 function applySearch(){
-  const f=filters.value,since=localDate(f.fromDate),until=localDate(f.toDate,true)
+  mobileNav.value=false;const f=filters.value,since=localDate(f.fromDate),until=localDate(f.toDate,true)
   if(since!==null&&until!==null&&since>=until){error.value=t('Start date must not be after end date.','开始日期不能晚于结束日期。');return}
   activeSavedId.value='';appliedFilters.value={sender:f.sender,recipient:f.recipient,subject:f.subject,label:f.label,since,until,has_attachments:f.attachmentMode==='any'?null:f.attachmentMode==='with',attachment_name:f.attachmentMode==='without'?'':f.attachmentName}
   void load()
@@ -148,7 +166,7 @@ async function applyBatch(operation:BatchOperation){
   })
 }
 function startOAuth(account?:Account){
-  if(busy.value)return
+  if(nativeMobile.value||busy.value)return
   if(account?.auth_kind==='password'||account?.auth_kind==='local'||account?.auth_kind==='pop3')return
   oauthForm.value={provider:account?.auth_kind||'google',client_id:'',desktop_client_secret:'',email:account?.email||form.value.email,name:account?.name||form.value.name,color:account?.color||form.value.color,account_id:account?.id||null}
   error.value='';dialog.value='oauth'
@@ -198,11 +216,11 @@ const pendingOutbox=computed(()=>outbox.value.filter(o=>o.state==='queued'||o.st
 const outboxState=(o:OutboxItem)=>({queued:t('Queued','待发送'),sending:t('Sending / interrupted','发送中 / 可能中断'),accepted:t('SMTP accepted','SMTP 已接受'),uncertain:t('Uncertain','结果不确定'),canceled:t('Canceled','已取消')}[o.state])
 function dateInput(n:number|null,exclusive=false){if(n===null)return '';const d=new Date(n*1000-(exclusive?1:0));return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function useSavedSearch(search:SavedSearch){
-  organizerTab.value=null;activeSavedId.value=search.id;mode.value=search.mode as View;accountId.value=search.account_id;folderName.value=search.folder
+  mobileNav.value=false;organizerTab.value=null;activeSavedId.value=search.id;mode.value=search.mode as View;accountId.value=search.account_id;folderName.value=search.folder
   query.value=search.query;appliedFilters.value={...search.filters};filters.value={sender:search.filters.sender,recipient:search.filters.recipient,subject:search.filters.subject,label:search.filters.label||'',fromDate:dateInput(search.filters.since),toDate:dateInput(search.filters.until,true),attachmentMode:search.filters.has_attachments==null?'any':search.filters.has_attachments?'with':'without',attachmentName:search.filters.attachment_name||''};advanced.value=false;void load()
 }
 function viewLabel(name:string){
-  activeSavedId.value='';mode.value='all';accountId.value=null;folderName.value='INBOX';query.value='';filters.value={...blankFilters(),label:name};appliedFilters.value={sender:'',recipient:'',subject:'',label:name,since:null,until:null};advanced.value=false;void load()
+  mobileNav.value=false;activeSavedId.value='';mode.value='all';accountId.value=null;folderName.value='INBOX';query.value='';filters.value={...blankFilters(),label:name};appliedFilters.value={sender:'',recipient:'',subject:'',label:name,since:null,until:null};advanced.value=false;void load()
 }
 async function refreshOutbox(){outbox.value=await api.outbox()}
 async function refreshOrganizer(){
@@ -276,7 +294,7 @@ async function run(fn:()=>Promise<void>){
   try{await fn()}catch(e){error.value=errorText(e)}finally{busy.value=false}
 }
 function view(id:string|null,kind:View='inbox',folder='INBOX'){
-  activeSavedId.value='';accountId.value=id;mode.value=kind;folderName.value=folder;query.value='';filters.value=blankFilters();appliedFilters.value={sender:'',recipient:'',subject:'',since:null,until:null};advanced.value=false;void load()
+  mobileNav.value=false;activeSavedId.value='';accountId.value=id;mode.value=kind;folderName.value=folder;query.value='';filters.value=blankFilters();appliedFilters.value={sender:'',recipient:'',subject:'',since:null,until:null};advanced.value=false;void load()
 }
 function toggleExpand(id:string){
   expanded.value=expanded.value.includes(id)?expanded.value.filter(x=>x!==id):[...expanded.value,id]
@@ -328,15 +346,22 @@ async function sync(all=false,automatic=false){await run(async()=>{
   const active=currentAccount.value,targets=(automatic?sendingAccounts.value:active?[active]:sendingAccounts.value).filter(a=>a.auth_kind!=='local')
   if(!targets.length){if(!automatic&&active?.auth_kind!=='local')newAccount();return}
   const targetFolder=!automatic&&mode.value==='folder'?folderName.value:null
-  let total=0,count=0;const failures:string[]=[]
-  for(const a of targets){
-    status.value=t('Syncing ','正在同步 ')+a.name
-    try{const result=await api.sync(a.id,targetFolder,all);total+=result.added;count+=result.folders}
-    catch(e){failures.push(a.name+': '+errorText(e))}
-  }
+  let total=0,count=0,cancelled=false;const failures:string[]=[]
+  syncCancelRequested.value=false
+  try{
+    for(const a of targets){
+      if(syncCancelRequested.value){cancelled=true;break}
+      syncingAccount.value=a.id;syncProgress.value=null
+      status.value=t('Syncing ','正在同步 ')+a.name
+      try{
+        const result=await api.sync(a.id,targetFolder,all);total+=result.added;count+=result.folders
+        if(result.cancelled||syncCancelRequested.value){cancelled=true;break}
+      }catch(e){failures.push(a.name+': '+errorText(e))}
+    }
+  }finally{syncingAccount.value=null;syncProgress.value=null;cancelled=cancelled||syncCancelRequested.value;syncCancelRequested.value=false}
   lastAuto=Date.now()
   await refreshAccounts();await load(true,true)
-  status.value=t('Synced folders: ','已同步文件夹：')+count+' · '+t('New cached messages: ','新增缓存邮件：')+total
+  status.value=(cancelled?t('Sync stopped. ','同步已停止。'):'')+t('Synced folders: ','已同步文件夹：')+count+' · '+t('New cached messages: ','新增缓存邮件：')+total
   if(failures.length)error.value=failures.join('\n')
 })}
 async function remove(){const a=currentAccount.value;if(!a||!confirm(t('Remove this account and its local cache? Server mail is not deleted.','移除此账号及本地缓存？不会删除服务器邮件。')))return;await run(async()=>{await api.remove(a.id);await refreshAccounts();await refreshDrafts();await refreshOrganizer();await refreshOutbox();view(null)})}
@@ -368,7 +393,7 @@ function startCompose(mail:Compose,id:string|null=null){
   draftId.value=id;savedRevision.value=revision.value;dialog.value='compose';error.value='';templateChoice.value='';templateName.value='';scheduleEnabled.value=false;scheduleAt.value='';deliveryRequestId.value=newRequestId()
 }
 async function beginCompose(mail:Compose,id:string|null=null){
-  if(detachedCompose||(!separateCompose.value&&!id)){startCompose(mail,id);return}
+  if(compactLayout.value||detachedCompose||(!separateCompose.value&&!id)){startCompose(mail,id);return}
   const saved=id||await api.saveDraft(null,mail)
   try{await api.openComposer(saved)}catch(e){startCompose(mail,saved);error.value=errorText(e);return}
   try{await refreshDrafts()}catch(e){error.value=errorText(e)}
@@ -380,7 +405,7 @@ function compose(){
   if(sig)mail.body='\n\n'+sig
   void run(()=>beginCompose(mail))
 }
-async function editDraft(d:Draft){await run(async()=>{await api.openComposer(d.id)})}
+async function editDraft(d:Draft){await run(async()=>{if(compactLayout.value){const item=await api.draft(d.id);startCompose(item.mail,item.id)}else await api.openComposer(d.id)})}
 async function reply(kind:'reply'|'reply_all'|'forward'){
   const id=selected.value?.id;if(id!==undefined)await run(async()=>{
     const mail=await api.composeFrom(id,kind),sig=owner(mail.account_id)?.signature
@@ -495,7 +520,7 @@ function preferenceChanged(e:StorageEvent){
   if(e.key==='draftAutosave')autosave.value=e.newValue!=='off'
 }
 async function requestDesktopClose(forceQuit=false,confirmed=false){
-  if(detachedCompose||closingMain||closePrompt.value)return
+  if(nativeMobile.value||detachedCompose||closingMain||closePrompt.value)return
   if(!forceQuit&&closeToTray.value){
     closingMain=true
     try{await api.hideMainToTray()}catch(e){error.value=errorText(e);status.value=t('Window remains open. Use Quit in Settings to exit.','窗口保持打开；可在设置中选择退出。')}finally{closingMain=false}
@@ -525,9 +550,11 @@ function keyboard(e:KeyboardEvent){
 }
 function resetLayout(){navWidth.value=234;listWidth.value=355;readerFontSize.value=14;density.value='comfortable'}
 onMounted(async()=>{
+  narrowScreen.addEventListener('change',updateCompactLayout)
   window.addEventListener('storage',preferenceChanged)
   window.addEventListener('keydown',keyboard)
   try{
+    nativeMobile.value=await api.platformMobile();updateCompactLayout()
     await refreshAccounts();await refreshOrganizer()
     if(detachedCompose&&detachedDraftId){
       const item=await api.draft(detachedDraftId)
@@ -540,10 +567,17 @@ onMounted(async()=>{
       })
     }else{
       await refreshDrafts();await refreshOutbox();await load()
+      if(!nativeMobile.value){
       trayAvailable.value=await api.trayAvailable()
       unlistenClose=await getCurrentWindow().onCloseRequested(e=>{e.preventDefault();void requestDesktopClose()})
       unlistenTraySync=await listen('tray-sync',()=>{if(!busy.value&&!dialog.value&&!settingsPanel.value&&!organizerTab.value&&!dataPanel.value&&!calendarPanel.value)void sync();else status.value=t('Close the active dialog or finish the operation before syncing.','请关闭当前对话框或完成操作后再同步。')})
       unlistenTrayQuit=await listen('tray-quit',()=>{void requestDesktopClose(true)})
+      }
+      unlistenSyncProgress=await listen<[string,SyncProgress]>('sync-progress',e=>{
+        const [id,p]=e.payload;if(syncingAccount.value!==id)return
+        syncProgress.value=p
+        if(syncCancelRequested.value)void api.cancelSync(id).catch(()=>{})
+      })
       unlistenOutbox=await listen<string>('outbox-changed',()=>{void refreshOutbox().catch(e=>{error.value=errorText(e)})})
       unlistenDrafts=await listen('drafts-changed',()=>{void refreshDrafts().catch(e=>{error.value=errorText(e)})})
       unlistenReminder=await listen<number>('calendar-reminder',e=>{status.value=t('Calendar reminders: ','日程提醒：')+e.payload})
@@ -553,17 +587,17 @@ onMounted(async()=>{
   }catch(e){error.value=errorText(e);if(detachedCompose)startupError.value=error.value}
   draftTimer=window.setInterval(()=>{if(autosave.value&&dialog.value==='compose'&&dirty.value&&!busy.value&&!closePrompt.value)void run(()=>persistDraft(false))},5000)
 })
-onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undefined)clearInterval(draftTimer);unlistenOutbox?.();unlistenReminder?.();unlistenDrafts?.();unlistenClose?.();unlistenTraySync?.();unlistenTrayQuit?.();window.removeEventListener('storage',preferenceChanged);window.removeEventListener('keydown',keyboard)})
+onUnmounted(()=>{narrowScreen.removeEventListener('change',updateCompactLayout);unlistenSyncProgress?.();if(timer!==undefined)clearInterval(timer);if(draftTimer!==undefined)clearInterval(draftTimer);unlistenOutbox?.();unlistenReminder?.();unlistenDrafts?.();unlistenClose?.();unlistenTraySync?.();unlistenTrayQuit?.();window.removeEventListener('storage',preferenceChanged);window.removeEventListener('keydown',keyboard)})
 </script>
 
 <template>
-<div class="shell" :data-theme="theme" :data-density="density" :class="{'standalone-compose':detachedCompose}" :style="{'--reader-font':readerFontSize+'px'}">
+<div class="shell" :data-theme="theme" :data-density="density" :class="{'standalone-compose':detachedCompose,'compact-layout':compactLayout&&!detachedCompose,'mobile-navigation':mobileNav,'mobile-reading':!mobileNav&&!!selected}" :style="{'--reader-font':readerFontSize+'px'}">
   <header v-if="!detachedCompose" class="top">
-    <div class="brand"><span class="logo">✉</span> Mail EX</div>
+    <div class="brand"><button v-if="compactLayout" class="mobile-menu" :aria-label="t('Mailboxes','邮箱导航')" :aria-expanded="mobileNav" @click="mobileNav=!mobileNav">☰</button><span class="logo">✉</span> Mail EX</div>
     <form class="search" @submit.prevent="applySearch"><input ref="searchInput" v-model="query" :placeholder="t('Search subject, sender, recipient, body','搜索主题、发件人、收件人、正文')" :aria-label="t('Search','搜索')"><button>{{t('Search','搜索')}}</button><button v-if="mode!=='drafts'&&mode!=='outbox'" type="button" :class="{active:advanced}" @click="advanced=!advanced">{{t('Filters','筛选')}}</button></form>
     <div class="top-actions">
       <button :disabled="busy" @click="sync()">↻ {{t('Sync','同步')}}</button>
-      <button :disabled="busy" @click="settingsPanel=true">⚙ {{t('Settings','设置')}}</button>
+      <button v-if="!compactLayout" :disabled="busy" @click="settingsPanel=true">⚙ {{t('Settings','设置')}}</button>
     </div>
   </header>
   <main v-if="!detachedCompose" class="workspace" :style="{gridTemplateColumns:navWidth+'px 5px '+listWidth+'px 5px minmax(0,1fr)'}">
@@ -601,7 +635,7 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
     <div class="split" role="separator" aria-orientation="vertical" @pointerdown="resize($event,'nav')"></div>
     <section class="message-list">
       <div class="list-head"><h1>{{title}}</h1><div class="toolbar">
-        <template v-if="mode!=='drafts'&&mode!=='outbox'"><button v-if="currentAccount?.auth_kind!=='local'" @click="sync()" :disabled="busy||currentFolder?.available===false">↻ {{t('Sync','同步')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="sync(true)" :disabled="busy">{{t('Sync all folders','同步全部文件夹')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="testAccount" :disabled="busy">{{t('Test','测试')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="editAccount" :disabled="busy">{{t('Edit account','编辑账号')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='password'&&currentAccount.auth_kind!=='local'&&currentAccount.auth_kind!=='pop3'" @click="startOAuth(currentAccount)" :disabled="busy">{{t('Reauthorize','重新授权')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" class="danger-text" @click="remove" :disabled="busy">{{t('Remove','移除')}}</button><button :disabled="busy" @click="exportFolder">{{t('Export folder / scope (MBOX)','导出文件夹／范围 (MBOX)')}}</button></template>
+        <template v-if="mode!=='drafts'&&mode!=='outbox'"><button v-if="currentAccount?.auth_kind!=='local'" @click="sync()" :disabled="busy||currentFolder?.available===false">↻ {{t('Sync','同步')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="sync(true)" :disabled="busy">{{t('Sync all folders','同步全部文件夹')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="testAccount" :disabled="busy">{{t('Test','测试')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" @click="editAccount" :disabled="busy">{{t('Edit account','编辑账号')}}</button><button v-if="!nativeMobile&&currentAccount&&currentAccount.auth_kind!=='password'&&currentAccount.auth_kind!=='local'&&currentAccount.auth_kind!=='pop3'" @click="startOAuth(currentAccount)" :disabled="busy">{{t('Reauthorize','重新授权')}}</button><button v-if="currentAccount&&currentAccount.auth_kind!=='local'" class="danger-text" @click="remove" :disabled="busy">{{t('Remove','移除')}}</button><button v-if="!nativeMobile" :disabled="busy" @click="exportFolder">{{t('Export folder / scope (MBOX)','导出文件夹／范围 (MBOX)')}}</button></template>
         <template v-else-if="mode==='outbox'"><button :disabled="busy" @click="run(refreshOutbox)">↻ {{t('Refresh','刷新')}}</button><button @click="compose">{{t('New message','写邮件')}}</button></template>
         <button v-else @click="compose">{{t('New draft','新建草稿')}}</button>
       </div></div>
@@ -655,8 +689,9 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
     <div class="split" role="separator" aria-orientation="vertical" @pointerdown="resize($event,'list')"></div>
     <section class="reading">
       <template v-if="selected">
+        <div v-if="compactLayout" class="mobile-reader-back"><button @click="backToList">‹ {{t('Messages','返回邮件列表')}}</button></div>
         <div class="reader-toolbar">
-          <button @click="reply('reply')" :disabled="busy||!sendingAccounts.length">{{t('Reply','回复')}}</button><button @click="reply('reply_all')" :disabled="busy||!sendingAccounts.length">{{t('Reply all','回复全部')}}</button><button @click="reply('forward')" :disabled="busy||!sendingAccounts.length">{{t('Forward','转发')}}</button><button @click="detachReader(selected)" :disabled="busy">{{t('Open window','独立窗口')}}</button><button @click="exportSelected" :disabled="busy">{{t('Export EML','导出 EML')}}</button><button v-if="owner(selected.account_id)?.auth_kind==='local'" class="danger-text" @click="deleteLocal" :disabled="busy">{{t('Delete local mail','删除本地邮件')}}</button>
+          <button @click="reply('reply')" :disabled="busy||!sendingAccounts.length">{{t('Reply','回复')}}</button><button @click="reply('reply_all')" :disabled="busy||!sendingAccounts.length">{{t('Reply all','回复全部')}}</button><button @click="reply('forward')" :disabled="busy||!sendingAccounts.length">{{t('Forward','转发')}}</button><button v-if="!compactLayout" @click="detachReader(selected)" :disabled="busy">{{t('Open window','独立窗口')}}</button><button v-if="!nativeMobile" @click="exportSelected" :disabled="busy">{{t('Export EML','导出 EML')}}</button><button v-if="owner(selected.account_id)?.auth_kind==='local'" class="danger-text" @click="deleteLocal" :disabled="busy">{{t('Delete local mail','删除本地邮件')}}</button>
           <button @click="toggleStar" :disabled="busy">{{selected.starred?t('Unstar','取消星标'):t('Star','星标')}}</button><button @click="toggleSeen" :disabled="busy">{{selected.seen?t('Mark unread','标为未读'):t('Mark read','标为已读')}}</button>
           <button v-if="archiveFolder" @click="moveTo(archiveFolder.name)" :disabled="busy">{{t('Archive','归档')}}</button><button v-if="trashFolder" class="danger-text" @click="moveTo(trashFolder.name)" :disabled="busy">{{t('Move to trash','移至废纸篓')}}</button>
           <div v-if="selectedFolders.length" class="move-control"><select v-model="destination" :disabled="busy" :aria-label="t('Destination folder','目标文件夹')"><option value="">{{t('Choose folder','选择文件夹')}}</option><option v-for="f in selectedFolders" :key="f.name" :value="f.name">{{folderLabel(f)}}</option></select><button @click="moveTo(destination)" :disabled="busy||!destination">{{t('Move','移动')}}</button></div>
@@ -681,7 +716,7 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
             <div class="attachment-title">{{t('Attachments','附件')}} ({{selected.attachments.length}})</div>
             <div class="attachment-row" v-for="a in selected.attachments" :key="a.index">
               <span class="attachment-icon">▤</span><div class="attachment-name"><strong>{{a.name}}</strong><small>{{fileSize(a.size)}} · {{a.media_type}}</small></div>
-              <button v-if="a.previewable" @click="viewAttachment(a.index)" :disabled="busy">{{t('Preview','预览')}}</button><button @click="downloadAttachment(a.index)" :disabled="busy">{{t('Save…','另存为…')}}</button>
+              <button v-if="a.previewable" @click="viewAttachment(a.index)" :disabled="busy">{{t('Preview','预览')}}</button><button v-if="!nativeMobile" @click="downloadAttachment(a.index)" :disabled="busy">{{t('Save…','另存为…')}}</button>
             </div>
           </div>
           <div v-if="preview" class="attachment-preview"><div class="preview-heading"><strong>{{preview.name}}</strong><button @click="preview=null">×</button></div><pre v-if="preview.media_type==='text/plain'" class="body">{{preview.data}}</pre><img v-else-if="['image/png','image/jpeg','image/gif','image/webp'].includes(preview.media_type)" :src="'data:'+preview.media_type+';base64,'+preview.data" :alt="preview.name"></div>
@@ -694,15 +729,23 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
       <div v-else class="empty reading-empty"><span>✉</span><h2>{{mode==='outbox'?t('Local delivery queue','本地发送队列'):mode==='drafts'?t('Choose a draft to edit','选择草稿进行编辑'):t('Select a message','选择一封邮件')}}</h2><p>{{t('Your mail stays on your device.','邮件保存在你的设备中。')}}</p></div>
     </section>
   </main>
-  <footer v-if="!detachedCompose" role="status"><span>{{busy?t('Working…','处理中…'):t('Ready','就绪')}}</span><span>{{status}}</span><span class="error" v-if="error">{{error}}</span></footer>
+  <nav v-if="compactLayout&&!detachedCompose" class="mobile-tabs" :aria-label="t('Mail navigation','邮件导航')">
+    <button :class="{active:mobileNav}" @click="mobileNav=!mobileNav"><span>☰</span>{{t('Mailboxes','邮箱')}}</button>
+    <button :class="{active:!mobileNav&&mode==='inbox'&&!selected}" @click="view(null,'inbox')"><span>▤</span>{{t('Inbox','收件箱')}}</button>
+    <button @click="compose" :disabled="busy"><span>＋</span>{{t('Compose','写邮件')}}</button>
+    <button :class="{active:calendarPanel}" @click="calendarPanel=true" :disabled="busy"><span>▦</span>{{t('Calendar','日历')}}</button>
+    <button :class="{active:settingsPanel}" @click="settingsPanel=true" :disabled="busy"><span>⚙</span>{{t('Settings','设置')}}</button>
+  </nav>
+  <footer v-if="!detachedCompose" v-show="!compactLayout||busy||status||error" role="status"><span>{{busy?t('Working…','处理中…'):t('Ready','就绪')}}</span><span>{{status}}</span><span v-if="syncingAccount" class="sync-progress">{{syncCancelRequested?t('Stopping after the current operation…','正在等待当前操作结束…'):syncProgressText}}</span><button v-if="syncingAccount" class="sync-cancel" :disabled="syncCancelRequested" @click="cancelSync">{{t('Cancel sync','取消同步')}}</button><span class="error" v-if="error">{{error}}</span></footer>
   <div v-if="detachedCompose&&startupError" class="empty reading-empty"><p class="error">{{startupError}}</p><button @click="closeDetachedCompose">{{t('Close','关闭')}}</button></div>
   <div class="overlay" v-if="dialog" :inert="closePrompt!==null" @click.self="closeDialog">
     <form v-if="dialog==='account'" class="modal" @submit.prevent="saveAccount">
       <div class="modal-head"><h2>{{editId?t('Edit mailbox','编辑邮箱'):t('Add mailbox','添加邮箱')}}</h2><button type="button" @click="closeDialog" :disabled="busy">×</button></div>
-      <button v-if="!editId" type="button" class="oauth-entry" @click="startOAuth()">{{t('Sign in with Google or Microsoft (OAuth 2.0)','使用 Google 或 Microsoft 登录（OAuth 2.0）')}}</button>
+      <button v-if="!editId&&!nativeMobile" type="button" class="oauth-entry" @click="startOAuth()">{{t('Sign in with Google or Microsoft (OAuth 2.0)','使用 Google 或 Microsoft 登录（OAuth 2.0）')}}</button>
       <label>{{t('Incoming protocol','收件协议')}}<select v-model="incomingProtocol" :disabled="!!editId" @change="changeIncoming"><option value="imap">IMAP TLS</option><option value="pop3">POP3 TLS</option></select></label>
       <p v-if="incomingProtocol==='pop3'" class="hint">{{t('POP3 downloads inbox mail and keeps server copies. Read/star flags and optional Sent copy are local.','POP3 下载收件箱并保留服务器副本，已读、星标及可选已发送副本仅保存在本地。')}}</p>
       <label v-if="!editId&&incomingProtocol==='imap'">{{t('Provider','服务商')}}<select v-model="preset" @change="applyPreset"><option value="custom">{{t('Custom IMAP / SMTP','自定义 IMAP / SMTP')}}</option><option value="qq">QQ Mail</option><option value="net163">163 Mail</option><option value="net126">126 Mail</option><option value="icloud">iCloud Mail</option><option value="gmail">Gmail (app password)</option></select></label>
+      <p v-if="nativeMobile" class="hint">{{t('Mobile preview supports password / app-password accounts. OAuth, system file transfers and background delivery are not yet verified.','移动端预览支持密码／应用专用密码账号；OAuth、系统文件交换和后台投递尚未验收。')}}</p>
       <p class="hint">{{editId?t('Leave password blank to keep it. To change the incoming mailbox identity, add a new account.','密码留空则保留原凭据。若需更改收件账号身份，请添加新账号。'):t('Use the provider’s app password or authorization code where required. Google and Microsoft OAuth use the separate sign-in flow.','按服务商要求使用应用专用密码或授权码。Google 和 Microsoft 使用单独的 OAuth 登录入口。')}}</p>
       <label>{{t('Display name','显示名称')}}<input v-model="form.name"></label>
       <label>{{t('Email address','邮箱地址')}}<input v-model="form.email" type="email" required :disabled="!!editId"></label>
@@ -732,7 +775,7 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
       <div class="modal-actions"><button type="button" @click="cancelOAuth" :disabled="oauthCanceling">{{t('Cancel','取消')}}</button><button class="primary" :disabled="busy">{{t('Authorize in browser','在浏览器授权')}}</button></div>
     </form>
     <form v-else class="modal compose-modal" @submit.prevent="send">
-      <div class="modal-head"><h2>{{draftId?t('Edit draft','编辑草稿'):t('New message','新邮件')}}</h2><div class="compose-window-actions"><button v-if="!detachedCompose" type="button" :disabled="busy" @click="detachCurrent">{{t('Open in separate window','在独立窗口打开')}}</button><button type="button" @click="closeDialog" :disabled="busy">×</button></div></div>
+      <div class="modal-head"><h2>{{draftId?t('Edit draft','编辑草稿'):t('New message','新邮件')}}</h2><div class="compose-window-actions"><button v-if="!detachedCompose&&!compactLayout" type="button" :disabled="busy" @click="detachCurrent">{{t('Open in separate window','在独立窗口打开')}}</button><button type="button" @click="closeDialog" :disabled="busy">×</button></div></div>
 
       <fieldset class="compose-fields" :disabled="busy">
         <label>{{t('From','发件人')}}<select v-model="draft.account_id" required><option v-for="a in sendingAccounts" :key="a.id" :value="a.id">{{a.email}}</option></select></label>
@@ -766,14 +809,14 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
       </div>
       <div class="data-section"><h3>{{t('Mail behavior','邮件行为')}}</h3>
         <label>{{t('Automatic inbox sync interval (minutes; 0 = manual)','自动同步间隔（分钟；0 为手动）')}}<input v-model.number="autoMinutes" type="number" min="0" step="1" @blur="autoMinutes=Math.max(0,Math.floor(Number(autoMinutes)||0))"></label>
-        <label class="inline-label"><input type="checkbox" v-model="separateCompose">{{t('Open new compose in an independent window','默认使用独立邮件撰写窗口')}}</label>
+        <label v-if="!compactLayout" class="inline-label"><input type="checkbox" v-model="separateCompose">{{t('Open new compose in an independent window','默认使用独立邮件撰写窗口')}}</label>
         <label class="inline-label"><input type="checkbox" v-model="autosave">{{t('Automatically save drafts','自动保存草稿')}}</label>
-        <label class="inline-label"><input type="checkbox" v-model="closeToTray" :disabled="!trayAvailable">{{t('Closing the main window keeps Mail EX in the system tray','关闭主窗口后驻留系统托盘')}}</label>
-        <p class="hint">{{trayAvailable?t('The tray can reopen Mail EX, synchronize or quit. Linux requires a compatible status notifier host. Quit stops scheduled delivery until the next launch.','托盘可重新打开应用、同步或退出；Linux 需要支持状态通知器的桌面环境。退出后定时发送暂停至下次启动。'):t('System tray is unavailable in this desktop session.','当前桌面会话不支持系统托盘。')}}</p>
+        <label v-if="!nativeMobile" class="inline-label"><input type="checkbox" v-model="closeToTray" :disabled="!trayAvailable">{{t('Closing the main window keeps Mail EX in the system tray','关闭主窗口后驻留系统托盘')}}</label>
+        <p v-if="!nativeMobile" class="hint">{{trayAvailable?t('The tray can reopen Mail EX, synchronize or quit. Linux requires a compatible status notifier host. Quit stops scheduled delivery until the next launch.','托盘可重新打开应用、同步或退出；Linux 需要支持状态通知器的桌面环境。退出后定时发送暂停至下次启动。'):t('System tray is unavailable in this desktop session.','当前桌面会话不支持系统托盘。')}}</p>
         <div class="organizer-action-row"><button @click="settingsPanel=false;dataPanel=true">{{t('Storage and backups','存储及备份')}}</button><button @click="settingsPanel=false;calendarPanel=true">{{t('Calendar and notifications','日历及通知')}}</button></div>
       </div>
-      <div class="data-section"><h3>{{t('Keyboard shortcuts','快捷键')}}</h3><div class="shortcut-list"><span>{{t('New message','写邮件')}}</span><kbd>Ctrl / ⌘ + N</kbd><span>{{t('Search','搜索')}}</span><kbd>Ctrl / ⌘ + F</kbd><span>{{t('Synchronize','同步')}}</span><kbd>F5</kbd><span>{{t('Settings','设置')}}</span><kbd>Ctrl / ⌘ + ,</kbd><span>{{t('Save draft','保存草稿')}}</span><kbd>Ctrl / ⌘ + S</kbd></div></div>
-      <div class="modal-actions"><button @click="settingsPanel=false;requestDesktopClose(true)">{{t('Quit Mail EX','退出 Mail EX')}}</button><button class="primary" @click="settingsPanel=false">{{t('Done','完成')}}</button></div>
+      <div v-if="!nativeMobile" class="data-section"><h3>{{t('Keyboard shortcuts','快捷键')}}</h3><div class="shortcut-list"><span>{{t('New message','写邮件')}}</span><kbd>Ctrl / ⌘ + N</kbd><span>{{t('Search','搜索')}}</span><kbd>Ctrl / ⌘ + F</kbd><span>{{t('Synchronize','同步')}}</span><kbd>F5</kbd><span>{{t('Settings','设置')}}</span><kbd>Ctrl / ⌘ + ,</kbd><span>{{t('Save draft','保存草稿')}}</span><kbd>Ctrl / ⌘ + S</kbd></div></div>
+      <div class="modal-actions"><button v-if="!nativeMobile" @click="settingsPanel=false;requestDesktopClose(true)">{{t('Quit Mail EX','退出 Mail EX')}}</button><button class="primary" @click="settingsPanel=false">{{t('Done','完成')}}</button></div>
     </section>
   </div>
   <div v-if="closePrompt" class="close-confirm-overlay" role="alertdialog" aria-modal="true" aria-labelledby="close-confirm-title">
@@ -788,8 +831,8 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
       </div>
     </section>
   </div>
-  <CalendarPanel v-if="calendarPanel" :zh="zh" :accounts="accounts" :contacts="contacts" @close="calendarPanel=false" @compose="calendarPanel=false;handleCompose($event)"/>
-  <DataPanel v-if="dataPanel" :zh="zh" :accounts="accounts" @close="dataPanel=false" @changed="dataChanged"/>
+  <CalendarPanel v-if="calendarPanel" :mobile="nativeMobile" :zh="zh" :accounts="accounts" :contacts="contacts" @close="calendarPanel=false" @compose="calendarPanel=false;handleCompose($event)"/>
+  <DataPanel v-if="dataPanel" :mobile="nativeMobile" :zh="zh" :accounts="accounts" @close="dataPanel=false" @changed="dataChanged"/>
   <OrganizerPanel v-if="organizerTab" :initial-tab="organizerTab" :zh="zh" :accounts="accounts" :search-seed="searchSeed" @close="organizerTab=null" @changed="organizerChanged" @use-search="useSavedSearch"/>
 </div>
 </template>

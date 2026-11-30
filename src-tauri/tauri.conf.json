@@ -16,8 +16,8 @@
         "title": "Mail EX",
         "width": 1280,
         "height": 800,
-        "minWidth": 950,
-        "minHeight": 600
+        "minWidth": 360,
+        "minHeight": 480
       }
     ],
     "security": {

@@ -70,13 +70,15 @@ impl Store{
         let mut session=PopSession::connect(a,pw)?;
         session.uidl()?;session.command("QUIT")?;Ok(())
     }
-    pub(crate) fn sync_pop(&mut self,a:&Account,pw:&str)->Result<SyncReport>{
+    pub(crate) fn sync_pop(&mut self,a:&Account,pw:&str,control:&mut impl FnMut(super::SyncProgress)->bool)->Result<SyncReport>{
         let mut session=PopSession::connect(a,pw)?;
         let entries=session.uidl()?;
         let tx=self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut next:i64=tx.query_row("SELECT coalesce(max(uid),0)+1 FROM messages WHERE account_id=? AND folder='INBOX'",[&a.id],|r|r.get(0))?;
-        let mut report=SyncReport{added:0,folders:1};
-        for (number,uid) in entries{
+        let mut report=SyncReport{added:0,folders:1,cancelled:false};
+        let total=entries.len();
+        for (processed,(number,uid)) in entries.into_iter().enumerate(){
+            if !super::sync_progress(control,"fetching","INBOX",processed,total){return Ok(super::cancelled(SyncReport::default()))}
             let key=uid_hash(&uid);
             let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE account_id=? AND import_hash=?)",params![a.id,key],|r|r.get(0))?;
             if exists{continue}
@@ -86,7 +88,10 @@ impl Store{
             next+=1;report.added+=1;
         }
         // A message absent from the POP3 server remains in the local archive.
-        session.command("QUIT")?;tx.commit()?;Ok(report)
+        if !super::sync_progress(control,"reconciling","INBOX",total,total){return Ok(super::cancelled(SyncReport::default()))}
+        session.command("QUIT")?;
+        if !super::sync_progress(control,"reconciling","INBOX",total,total){return Ok(super::cancelled(SyncReport::default()))}
+        tx.commit()?;Ok(report)
     }
     pub(crate) fn append_pop_sent(&self,a:&Account,message:&lettre::Message)->Result<()>{
         let raw=message.formatted();let m=parse(&raw);

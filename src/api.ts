@@ -31,8 +31,10 @@ export interface Mail extends Summary { body:string; html_only:boolean; recipien
 export interface Compose { account_id:string; to:string; cc:string; bcc:string; subject:string; body:string; in_reply_to?:string|null; references?:string|null; html?:string|null; attachments?:OutgoingAttachment[]; save_sent_copy?:boolean }
 export interface Draft { id:string; updated_at:number; mail:Compose }
 export interface SendReport { sent_copy:'saved'|'not_requested'|'failed_or_uncertain' }
-export interface SyncReport { added:number; folders:number }
+export interface SyncReport { added:number; folders:number; cancelled:boolean }
+export interface SyncProgress { phase:'connecting'|'discovering'|'scanning'|'fetching'|'reconciling'; folder:string; processed:number; total:number }
 export const api = {
+  platformMobile: () => invoke<boolean>('platform_mobile'),
   accounts: () => invoke<Account[]>('list_accounts'),
   authorize: (request:OAuthRequest) => invoke<Account>('authorize_account',{request}),
   cancelOAuth: () => invoke<void>('cancel_oauth'),
@@ -43,6 +45,7 @@ export const api = {
   folders: () => invoke<Folder[]>('list_folders'),
   test: (id:string) => invoke<string>('test_account',{id}),
   sync: (id:string,folder:string|null=null,allFolders=false) => invoke<SyncReport>('sync_account',{id,folder,allFolders}),
+  cancelSync: (id:string) => invoke<boolean>('cancel_sync',{id}),
   messages: (accountId:string|null,folder:string|null,unread:boolean,starred:boolean,query:string,offset:number,filters:SearchFilters) => invoke<Summary[]>('list_messages',{accountId,folder,unread,starred,query,offset,filters}),
   message: (id:number) => invoke<Mail>('get_message',{id}),
   conversation: (id:number,offset=0) => invoke<Summary[]>('list_conversation',{id,offset}),

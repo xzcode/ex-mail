@@ -17,6 +17,10 @@ fn tls_imap_and_smtp_roundtrip() {
         smtp_starttls:false, color:"#3469c7".into(), signature:"".into(),
     }).unwrap();
     store.test_account(&account.id).unwrap();
+    // Cancel after a fetch but before the active folder transaction commits.
+    let stopped=store.sync_account_controlled(&account.id,None,false,|p|!(p.phase=="fetching"&&p.processed>0)).unwrap();
+    assert!(stopped.cancelled);assert_eq!(stopped.added,0);assert_eq!(stopped.folders,0);
+    assert!(store.messages(None,None,false,false,"",0).unwrap().is_empty());
     let first=store.sync_account(&account.id,None,false).unwrap();
     assert_eq!(first.added,1);
     let folders=store.folders().unwrap();

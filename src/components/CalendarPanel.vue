@@ -3,7 +3,7 @@ import {computed,onMounted,ref} from 'vue'
 import {api,type Account,type CalendarEvent,type CalendarSource,type NewCalendarSource,type Compose} from '../api'
 import RecipientField from './RecipientField.vue'
 import type {Contact} from '../api'
-const props=defineProps<{zh:boolean;accounts:Account[];contacts:Contact[]}>()
+const props=defineProps<{zh:boolean;accounts:Account[];contacts:Contact[];mobile?:boolean}>()
 const emit=defineEmits<{close:[];compose:[mail:Compose]}>()
 const t=(en:string,cn:string)=>props.zh?cn:en
 const events=ref<CalendarEvent[]>([]),sources=ref<CalendarSource[]>([]),busy=ref(false),error=ref(''),status=ref('')
@@ -65,7 +65,7 @@ onMounted(()=>run(refresh))
   <div class="overlay">
     <section class="modal calendar-modal">
       <div class="modal-head"><h2>{{t('Calendar','日历')}}</h2><button :disabled="busy" @click="emit('close')">×</button></div>
-      <div class="organizer-tabs"><button :class="{active:tab==='calendar'}" @click="tab='calendar'">{{t('Calendar','日历')}}</button><button :class="{active:tab==='sources'}" @click="tab='sources'">CalDAV / {{t('Settings','设置')}}</button><button :disabled="busy" @click="importIcs">{{t('Import ICS','导入 ICS')}}</button></div>
+      <div class="organizer-tabs"><button :class="{active:tab==='calendar'}" @click="tab='calendar'">{{t('Calendar','日历')}}</button><button :class="{active:tab==='sources'}" @click="tab='sources'">CalDAV / {{t('Settings','设置')}}</button><button v-if="!props.mobile" :disabled="busy" @click="importIcs">{{t('Import ICS','导入 ICS')}}</button></div>
       <div v-if="tab==='calendar'" class="calendar-grid">
         <div class="calendar-month">
           <div class="calendar-month-head"><button @click="moveMonth(-1)">‹</button><strong>{{monthLabel}}</strong><button @click="moveMonth(1)">›</button><button @click="resetToday">{{t('Today','今天')}}</button></div>
@@ -89,7 +89,7 @@ onMounted(()=>run(refresh))
             </fieldset>
             <div v-if="selected.origin!=='local'" class="notice">{{t('Imported and CalDAV events preserve their source data and are read-only.','导入及 CalDAV 日程保留原始数据，目前只读。')}}<span v-if="selected.timezone"> · {{selected.timezone}}</span></div>
             <p v-if="selected.organizer" class="hint">{{t('Organizer: ','组织者：')}}{{selected.organizer}}</p><p v-if="selected.attendees.length" class="hint">{{t('Attendees: ','与会者：')}}{{selected.attendees.join(', ')}}</p>
-            <div class="organizer-action-row"><button v-if="selected.origin==='local'" class="primary" :disabled="busy">{{t('Save','保存')}}</button><button v-if="selected.id" type="button" :disabled="busy" @click="exportIcs">{{t('Export ICS','导出 ICS')}}</button><button v-if="selected.id&&selected.origin!=='remote'" type="button" class="danger-text" :disabled="busy" @click="removeEvent">{{t('Delete','删除')}}</button></div>
+            <div class="organizer-action-row"><button v-if="selected.origin==='local'" class="primary" :disabled="busy">{{t('Save','保存')}}</button><button v-if="!props.mobile&&(selected.id)" type="button" :disabled="busy" @click="exportIcs">{{t('Export ICS','导出 ICS')}}</button><button v-if="selected.id&&selected.origin!=='remote'" type="button" class="danger-text" :disabled="busy" @click="removeEvent">{{t('Delete','删除')}}</button></div>
             <div v-if="selected.id&&selected.origin==='local'&&realAccounts.length" class="data-section"><h3>{{t('Meeting invitation','会议邀请')}}</h3><p class="hint">{{t('Creates a draft from the saved event; review and send it manually.','根据已保存日程生成邀请草稿，请确认后发送。')}}</p><label>{{t('Sending mailbox','发件邮箱')}}<select v-model="invitationAccount"><option v-for="a in realAccounts" :key="a.id" :value="a.id">{{a.email}}</option></select></label><label>{{t('Attendees (comma-separated)','与会者（逗号分隔）')}}<RecipientField v-model="invitationRecipients" :contacts="contacts" :zh="zh"/></label><button type="button" :disabled="busy||!invitationRecipients.trim()" @click="invite">{{t('Create invitation draft','生成会议邀请草稿')}}</button></div>
           </form>
           <div v-else class="empty">{{t('Select a date and event, or create a new event.','选择日期及日程，或新建日程。')}}</div>

@@ -61,7 +61,16 @@ pub struct Draft {
     pub id: String, pub updated_at: i64, pub mail: Compose,
 }
 #[derive(Default, Serialize)]
-pub struct SyncReport { pub added: usize, pub folders: usize }
+pub struct SyncReport { pub added: usize, pub folders: usize, pub cancelled: bool }
+/// Progress reflects the current phase, not a promise that data has committed.
+/// Returning false requests cooperative cancellation. The active folder transaction
+/// rolls back; previously completed folders remain committed.
+#[derive(Clone,Serialize)]
+pub struct SyncProgress { pub phase: &'static str, pub folder: String, pub processed: usize, pub total: usize }
+fn sync_progress(control:&mut impl FnMut(SyncProgress)->bool,phase:&'static str,folder:&str,processed:usize,total:usize)->bool{
+    control(SyncProgress{phase,folder:folder.into(),processed,total})
+}
+fn cancelled(report:SyncReport)->SyncReport{SyncReport{cancelled:true,..report}}
 #[derive(Serialize)]
 pub struct SendReport { pub sent_copy: String }
 const ACCOUNT_COLUMNS: &str = "id,name,email,username,imap_host,imap_port,smtp_host,smtp_port,smtp_starttls,color,signature,auth_kind";
@@ -317,15 +326,20 @@ impl Store {
         Ok(if a.auth_kind=="pop3"{"POP3 and SMTP connection checks succeeded."}else{"IMAP and SMTP connection checks succeeded."}.into())
     }
     pub fn sync_account(&mut self,id:&str,folder:Option<String>,all_folders:bool)->Result<SyncReport>{
+        self.sync_account_controlled(id,folder,all_folders,|_|true)
+    }
+    pub fn sync_account_controlled(&mut self,id:&str,folder:Option<String>,all_folders:bool,mut control:impl FnMut(SyncProgress)->bool)->Result<SyncReport>{
         let a=self.account(id)?;
+        if !sync_progress(&mut control,"connecting",folder.as_deref().unwrap_or(""),0,0){return Ok(cancelled(SyncReport::default()))}
         if a.auth_kind=="pop3" && !all_folders && folder.as_deref()==Some("Sent"){return Ok(SyncReport::default())}
         let pw=self.credential(&a)?;
         if a.auth_kind=="pop3"{
             if !all_folders&&folder.as_deref().is_some_and(|f|f!="INBOX"){bail!("POP3 only synchronizes the inbox")}
-            return self.sync_pop(&a,&pw)
+            return self.sync_pop(&a,&pw,&mut control)
         }
         let mut session=connect_imap(&a,&pw)?;
         let listed=discover(&mut session)?;
+        if !sync_progress(&mut control,"discovering","",0,listed.len()){return Ok(cancelled(SyncReport::default()))}
         {
             let tx=self.db.transaction()?;
             tx.execute("UPDATE folders SET available=0 WHERE account_id=?",[id])?;
@@ -338,17 +352,22 @@ impl Store {
         let mut report=SyncReport::default();
         for folder in targets{
             if !listed.iter().any(|f|f.0==folder){bail!("Selected folder is unavailable on the server; cached mail was retained")}
-            report.added+=self.sync_folder(&mut session,id,&folder)?;
-            report.folders+=1;
+            match self.sync_folder(&mut session,id,&folder,&mut control)?{
+                Some(added)=>{report.added+=added;report.folders+=1;}
+                None=>return Ok(cancelled(report)),
+            }
         }
         let _=session.logout();
         Ok(report)
     }
-    fn sync_folder(&mut self,session:&mut ImapSession,id:&str,folder:&str)->Result<usize>{
+    fn sync_folder(&mut self,session:&mut ImapSession,id:&str,folder:&str,control:&mut impl FnMut(SyncProgress)->bool)->Result<Option<usize>>{
+        if !sync_progress(control,"scanning",folder,0,0){return Ok(None)}
         let mailbox=session.examine(folder).context("Cannot open mailbox")?;
         let validity=mailbox.uid_validity.ok_or_else(||anyhow!("Server did not provide UIDVALIDITY"))?;
         let all=session.uid_search("UNDELETED").context("Cannot list mailbox UIDs")?;
+        if !sync_progress(control,"scanning",folder,0,all.len()){return Ok(None)}
         let unseen=session.uid_search("UNSEEN UNDELETED").context("Cannot list unread UIDs")?;
+        if !sync_progress(control,"scanning",folder,0,all.len()){return Ok(None)}
         let flagged=session.uid_search("FLAGGED UNDELETED").context("Cannot list starred UIDs")?;
         let tx=self.db.transaction()?;
         let existing:HashSet<u32>={
@@ -358,6 +377,7 @@ impl Store {
         let mut missing:Vec<u32>=all.difference(&existing).copied().collect();missing.sort_unstable_by(|a,b|b.cmp(a));
         let mut added=0;
         for batch in missing.chunks(20){
+            if !sync_progress(control,"fetching",folder,added,missing.len()){return Ok(None)}
             let set=batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
             let fetched=session.uid_fetch(set,"(UID BODY.PEEK[])").context("Cannot fetch messages")?;
             let mut received=HashSet::new();
@@ -373,16 +393,23 @@ impl Store {
             }
             if received.len()!=batch.len(){bail!("Mailbox changed during sync; retry to reconcile")}
         }
+        if !sync_progress(control,"fetching",folder,added,missing.len()){return Ok(None)}
+        let mut reconciled=0;
         for uid in existing.intersection(&all){
+            if reconciled%100==0&&!sync_progress(control,"reconciling",folder,reconciled,existing.len()){return Ok(None)}
+            reconciled+=1;
             let seen=!unseen.contains(uid);let starred=flagged.contains(uid);
             tx.execute("UPDATE messages SET seen=?,starred=? WHERE account_id=? AND folder=? AND uid_validity=? AND uid=? AND (seen<>? OR starred<>?)",params![seen,starred,id,folder,validity,uid,seen,starred])?;
         }
         for uid in existing.difference(&all){
+            if reconciled%100==0&&!sync_progress(control,"reconciling",folder,reconciled,existing.len()){return Ok(None)}
+            reconciled+=1;
             tx.execute("DELETE FROM messages WHERE account_id=? AND folder=? AND uid_validity=? AND uid=?",params![id,folder,validity,uid])?;
         }
         tx.execute("DELETE FROM messages WHERE account_id=? AND folder=? AND uid_validity<>?",params![id,folder,validity])?;
+        if !sync_progress(control,"reconciling",folder,reconciled,existing.len()){return Ok(None)}
         tx.commit()?;
-        Ok(added)
+        Ok(Some(added))
     }
     pub fn messages(&self,account_id:Option<String>,folder:Option<String>,unread:bool,starred:bool,query:&str,offset:u32)->Result<Vec<Summary>>{
         self.search_messages(account_id,folder,unread,starred,query,offset,SearchFilters::default())

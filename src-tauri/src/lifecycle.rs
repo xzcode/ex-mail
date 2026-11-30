@@ -2,6 +2,7 @@
 //! discard an editor or interrupt a claimed outbound delivery.
 use super::{AppHandle,Manager,Emitter,Store};
 use std::sync::{Mutex,atomic::{AtomicBool,Ordering}};
+#[cfg(desktop)]
 use tauri::{menu::{Menu,MenuItem},tray::{TrayIconBuilder,TrayIconEvent,MouseButton,MouseButtonState},WebviewWindow};
 #[derive(Default)]
 pub struct DeliveryGate{lock:Mutex<()>,quitting:AtomicBool}
@@ -12,9 +13,11 @@ impl DeliveryGate{
         store.dispatch_outbox(id)
     }
 }
+#[cfg(desktop)]
 fn show_main(app:&AppHandle){
     if let Some(w)=app.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();}
 }
+#[cfg(desktop)]
 pub fn install(app:&AppHandle)->tauri::Result<()>{
     let show=MenuItem::with_id(app,"mail-ex-show","Open Mail EX",true,None::<&str>)?;
     let sync=MenuItem::with_id(app,"mail-ex-sync","Sync inboxes",true,None::<&str>)?;
@@ -33,8 +36,10 @@ pub fn install(app:&AppHandle)->tauri::Result<()>{
     if let Some(icon)=app.default_window_icon(){builder=builder.icon(icon.clone());}
     builder.build(app)?;Ok(())
 }
+#[cfg(desktop)]
 #[tauri::command]
 pub fn tray_available(app:AppHandle)->bool{app.tray_by_id("mail-ex-tray").is_some()}
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn hide_main_to_tray(window:WebviewWindow,app:AppHandle)->Result<(),String>{
     if window.label()!="main"{return Err("Only the main window may be hidden to tray".into())}
@@ -50,6 +55,7 @@ pub async fn hide_main_to_tray(window:WebviewWindow,app:AppHandle)->Result<(),St
     }
     window.hide().map_err(|e|e.to_string())
 }
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn quit_desktop(window:WebviewWindow,app:AppHandle)->Result<(),String>{
     if window.label()!="main"{return Err("Quit from the main window".into())}
@@ -63,3 +69,13 @@ pub async fn quit_desktop(window:WebviewWindow,app:AppHandle)->Result<(),String>
         app.exit(0);Ok(())
     }).await.map_err(|_|"Cannot finish desktop quit".to_string())?
 }
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn tray_available()->bool{false}
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn hide_main_to_tray()->Result<(),String>{Err("Mobile devices do not have a system tray".into())}
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn quit_desktop()->Result<(),String>{Err("Use the mobile operating system to leave Mail EX".into())}

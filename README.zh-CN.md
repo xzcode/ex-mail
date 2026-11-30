@@ -27,3 +27,7 @@
 开发环境：Node.js 22+、当前稳定版 Rust、Tauri 2 系统依赖。运行 `npm ci`、`npm run build`、`npm run tauri dev`；独立核心测试：`cargo test --manifest-path core/Cargo.toml`。
 
 [产品规范](docs/PRODUCT.md) · [架构](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [交接](docs/HANDOFF.md)
+
+## 移动端开发
+
+Android、iOS 与桌面端共用 Rust/Tauri/Vue 项目，已建立移动端入口和手机单栏界面；手机原生构建、真机验收与安装包发布尚待完成。参见[移动端路线与构建说明](docs/MOBILE.md)。

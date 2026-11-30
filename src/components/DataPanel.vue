@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue'
 import {api,type Account,type StorageStats,type ImportReport,type CacheReport,type SnapshotReport} from '../api'
-const props=defineProps<{zh:boolean;accounts:Account[]}>()
+const props=defineProps<{zh:boolean;accounts:Account[];mobile?:boolean}>()
 const emit=defineEmits<{close:[];changed:[]}>()
 const t=(en:string,cn:string)=>props.zh?cn:en
 const stats=ref<StorageStats|null>(null),pending=ref<string|null>(null),busy=ref(false),error=ref(''),status=ref('')
@@ -34,7 +34,7 @@ onMounted(()=>run(refresh))
   <div class="overlay">
     <section class="modal data-modal">
       <div class="modal-head"><h2>{{t('Data management','数据管理')}}</h2><button :disabled="busy" @click="emit('close')">×</button></div>
-      <div class="organizer-tabs"><button :class="{active:tab==='storage'}" @click="tab='storage'">{{t('Storage','存储')}}</button><button :class="{active:tab==='transfer'}" @click="tab='transfer'">{{t('Import / Export','导入 / 导出')}}</button><button :class="{active:tab==='backup'}" @click="tab='backup'">{{t('Backup / Restore','备份 / 恢复')}}</button></div>
+      <div class="organizer-tabs"><button :class="{active:tab==='storage'}" @click="tab='storage'">{{t('Storage','存储')}}</button><button v-if="!props.mobile" :class="{active:tab==='transfer'}" @click="tab='transfer'">{{t('Import / Export','导入 / 导出')}}</button><button v-if="!props.mobile" :class="{active:tab==='backup'}" @click="tab='backup'">{{t('Backup / Restore','备份 / 恢复')}}</button></div>
       <div v-if="tab==='storage'" class="data-content">
         <template v-if="stats">
           <div class="data-path"><small>{{t('Current data directory','当前数据目录')}}</small><code>{{stats.directory}}</code></div>

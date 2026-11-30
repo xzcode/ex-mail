@@ -10,5 +10,10 @@
   "permissions": [
     "core:default",
     "core:window:allow-close"
+  ],
+  "platforms": [
+    "linux",
+    "macOS",
+    "windows"
   ]
 }
