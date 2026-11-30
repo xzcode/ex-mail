@@ -23,8 +23,25 @@ case "$1" in
       *) echo "Unsupported Android ABI: $target" >&2; exit 2 ;;
     esac
     rustup target add "$rust_target"
-    npm run tauri -- android init --ci
+    npm run tauri -- android init --ci --skip-targets-install
     python3 scripts/prepare-android.py
+    # Tauri init generates template launcher icons. Derive Android resources
+    # from the pinned EX Brand source without overwriting tracked desktop icons.
+    (
+      python3 - <<'PY'
+import hashlib, json
+from pathlib import Path
+p = Path("src-tauri/icons/icon.png")
+expected = json.loads(Path("assets/ex-brand/source.json").read_text())["files"][str(p)]["sha256"]
+if hashlib.sha256(p.read_bytes()).hexdigest() != expected:
+    raise SystemExit("Mail EX brand source hash mismatch")
+PY
+      icon_dir=$(mktemp -d)
+      trap 'rm -rf "$icon_dir"' EXIT
+      npm run tauri -- icon --output "$icon_dir" src-tauri/icons/icon.png
+      test -f "$icon_dir/android/mipmap-mdpi/ic_launcher.png"
+      cp -a "$icon_dir/android/." src-tauri/gen/android/app/src/main/res/
+    )
     npm run tauri -- android build --ci --debug --apk --target "$target"
     find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print
     ;;
