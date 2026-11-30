@@ -1,5 +1,7 @@
 # Mail EX
 
+<img src="assets/ex-brand/icon.png" width="80" height="80" alt="Mail EX logo" />
+
 [English](README.md)
 
 本地优先、开源、跨平台邮件聚合客户端。直接连接邮箱服务商，不要求注册 Mail EX 账号。

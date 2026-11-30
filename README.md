@@ -1,5 +1,7 @@
 # Mail EX
 
+<img src="assets/ex-brand/icon.png" width="80" height="80" alt="Mail EX logo" />
+
 Local-first, open-source desktop email client for Windows, macOS and Linux.
 
 [简体中文](README.zh-CN.md) · [Product specification](docs/PRODUCT.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)

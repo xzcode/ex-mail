@@ -18,7 +18,7 @@ onUnmounted(()=>window.removeEventListener('storage',prefs))
 <template>
   <div class="shell detached-reader" :data-theme="theme" :style="{'--reader-font':size+'px'}">
     <header class="detached-header">
-      <div class="brand"><span class="logo">✉</span> Mail EX</div>
+      <div class="brand"><span class="logo" style="background:none;border:0;padding:0;box-shadow:none"><img src="/ex-brand.png" alt="" style="width:100%;height:100%;object-fit:contain;display:block;background:none;border:0;padding:0;box-shadow:none" /></span> Mail EX</div>
       <span class="hint">{{t('Read-only cached snapshot','只读邮件快照')}}</span>
       <button @click="getCurrentWindow().close()">{{t('Close','关闭')}}</button>
     </header>

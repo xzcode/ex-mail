@@ -689,7 +689,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
 <template>
 <div class="shell" :data-theme="theme" :data-density="density" :class="{'standalone-compose':detachedCompose,'compact-layout':compactLayout&&!detachedCompose,'mobile-navigation':mobileNav,'mobile-reading':!mobileNav&&!!selected}" :style="{'--reader-font':readerFontSize+'px'}">
   <header v-if="!detachedCompose" class="top">
-    <div class="brand"><button v-if="compactLayout" class="mobile-menu" :aria-label="t('Mailboxes','邮箱导航')" :aria-expanded="mobileNav" @click="mobileNav=!mobileNav">☰</button><span class="logo">✉</span> Mail EX</div>
+    <div class="brand"><button v-if="compactLayout" class="mobile-menu" :aria-label="t('Mailboxes','邮箱导航')" :aria-expanded="mobileNav" @click="mobileNav=!mobileNav">☰</button><span class="logo" style="background:none;border:0;padding:0;box-shadow:none"><img src="/ex-brand.png" alt="" style="width:100%;height:100%;object-fit:contain;display:block;background:none;border:0;padding:0;box-shadow:none" /></span> Mail EX</div>
     <form class="search" @submit.prevent="applySearch"><input ref="searchInput" v-model="query" :placeholder="t('Search subject, sender, recipient, body','搜索主题、发件人、收件人、正文')" :aria-label="t('Search','搜索')"><button>{{t('Search','搜索')}}</button><button v-if="mode!=='drafts'&&mode!=='outbox'" type="button" :class="{active:advanced}" @click="advanced=!advanced">{{t('Filters','筛选')}}</button></form>
     <div class="top-actions">
       <button :disabled="busy" @click="sync()">↻ {{t('Sync','同步')}}</button>
