@@ -319,7 +319,7 @@ mod tests{
         db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         super::super::migrate_schema(&mut db,8).unwrap();
         let key=super::super::load_key(&source).unwrap();
-        let old=Store{db,key,dir:source.clone()};let a=old.add_account(input()).unwrap();
+        let mut old=Store{db,key,dir:source.clone()};let a=old.add_account(input()).unwrap();
         let raw=b"Message-ID: <legacy@example.invalid>\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"legacy.pdf\"\r\n\r\nfixture";
         old.db.execute("INSERT INTO messages(account_id,folder,uid_validity,uid,sender,recipients,subject,timestamp,seen,body,html_only,raw) VALUES(?,'INBOX',1,1,'sender','recipient','Legacy',1,0,'body',0,?)",params![a.id,raw.as_slice()]).unwrap();
         let mail=super::super::Compose{account_id:a.id.clone(),to:"receiver@example.invalid".into(),cc:String::new(),bcc:String::new(),subject:"Queued".into(),body:"Only fixture".into(),html:None,attachments:Vec::new(),in_reply_to:None,references:None,save_sent_copy:false};
