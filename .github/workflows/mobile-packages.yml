@@ -1,0 +1,51 @@
+name: Mobile preview builds
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build (debug preview, no release)
+        required: true
+        type: choice
+        default: android
+        options:
+          - android
+          - ios
+          - both
+permissions:
+  contents: read
+jobs:
+  android:
+    if: inputs.platform == 'android' || inputs.platform == 'both'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - name: Build Android ARM64 debug APK
+        run: bash scripts/mobile-build.sh android aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mail-EX-android-arm64-debug
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+  ios:
+    if: inputs.platform == 'ios' || inputs.platform == 'both'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Build iOS simulator preview
+        run: bash scripts/mobile-build.sh ios
