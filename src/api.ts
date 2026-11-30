@@ -12,7 +12,7 @@ export interface StorageStats { directory:string; database_bytes:number; wal_byt
 export interface CacheReport { messages:number; raw_bytes:number }
 export interface SnapshotReport { directory:string; suspended_sends:number }
 export interface OAuthRequest { provider:'google'|'microsoft'|'outlook'; client_id:string; desktop_client_secret:string; email:string; name:string; color:string; account_id:string|null }
-export interface SearchFilters { sender:string; recipient:string; subject:string; since:number|null; until:number|null; label?:string }
+export interface SearchFilters { sender:string; recipient:string; subject:string; since:number|null; until:number|null; label?:string; has_attachments?:boolean|null; attachment_name?:string }
 export interface Contact { id:string; email:string; name:string; group_name:string; notes:string }
 export interface MailTemplate { id:string; name:string; subject:string; body:string; html:string|null }
 export interface SavedSearch { id:string; name:string; account_id:string|null; mode:string; folder:string; query:string; filters:SearchFilters }
@@ -23,7 +23,7 @@ export interface OutboxItem { id:string; account_id:string; recipients:string; s
 export type BatchOperation='read'|'unread'|'star'|'unstar'|'move'|'archive'|'trash'
 export interface BatchReport { succeeded:number[]; failed:{id:number;reason:string}[] }
 export interface Folder { account_id:string; name:string; label:string; kind:string; available:boolean; total:number; unread:number }
-export interface Summary { id:number; account_id:string; sender:string; subject:string; timestamp:number; seen:boolean; folder:string; starred:boolean }
+export interface Summary { id:number; account_id:string; sender:string; subject:string; timestamp:number; seen:boolean; folder:string; starred:boolean; thread_key:string; thread_count:number; attachment_count:number }
 export interface AttachmentInfo { index:number; name:string; media_type:string; size:number; previewable:boolean }
 export interface AttachmentPreview { name:string; media_type:string; data:string }
 export interface OutgoingAttachment { name:string; media_type:string; data:string }
@@ -45,6 +45,7 @@ export const api = {
   sync: (id:string,folder:string|null=null,allFolders=false) => invoke<SyncReport>('sync_account',{id,folder,allFolders}),
   messages: (accountId:string|null,folder:string|null,unread:boolean,starred:boolean,query:string,offset:number,filters:SearchFilters) => invoke<Summary[]>('list_messages',{accountId,folder,unread,starred,query,offset,filters}),
   message: (id:number) => invoke<Mail>('get_message',{id}),
+  conversation: (id:number,offset=0) => invoke<Summary[]>('list_conversation',{id,offset}),
   seen: (id:number,seen:boolean) => invoke<void>('set_seen',{id,seen}),
   star: (id:number,starred:boolean) => invoke<void>('set_starred',{id,starred}),
   batch: (ids:number[],operation:BatchOperation,destination:string|null=null) => invoke<BatchReport>('batch_messages',{ids,operation,destination}),

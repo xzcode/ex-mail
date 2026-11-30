@@ -312,6 +312,31 @@ mod tests{
         assert_eq!(s.cache_preview(None,None).unwrap().messages,0);
         assert_eq!(s.clear_cache(Some(account.id),None).unwrap().messages,0);assert_eq!(s.storage_stats().unwrap().local_messages,1);
     }
+    #[test]fn restore_v8_backup_into_current_schema(){
+        let tmp=tempfile::tempdir().unwrap();let source=tmp.path().join("legacy");
+        fs::create_dir(&source).unwrap();
+        let mut db=Connection::open(source.join(DB)).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        super::super::migrate_schema(&mut db,8).unwrap();
+        let key=super::super::load_key(&source).unwrap();
+        let old=Store{db,key,dir:source.clone()};let a=old.add_account(input()).unwrap();
+        let raw=b"Message-ID: <legacy@example.invalid>\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"legacy.pdf\"\r\n\r\nfixture";
+        old.db.execute("INSERT INTO messages(account_id,folder,uid_validity,uid,sender,recipients,subject,timestamp,seen,body,html_only,raw) VALUES(?,'INBOX',1,1,'sender','recipient','Legacy',1,0,'body',0,?)",params![a.id,raw.as_slice()]).unwrap();
+        let mail=super::super::Compose{account_id:a.id.clone(),to:"receiver@example.invalid".into(),cc:String::new(),bcc:String::new(),subject:"Queued".into(),body:"Only fixture".into(),html:None,attachments:Vec::new(),in_reply_to:None,references:None,save_sent_copy:false};
+        old.enqueue_mail(Uuid::new_v4().to_string(),mail,i64::MAX,None).unwrap();
+        drop(old);
+        let manifest=Manifest{format:"mail-ex-backup".into(),version:1,schema:8,db_sha256:hash_file(&source.join(DB)).unwrap(),key_sha256:hash_file(&source.join(KEY)).unwrap()};
+        fs::write(source.join(MANIFEST),serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let current=Store::open(&tmp.path().join("current")).unwrap();
+        let report=current.restore_backup(&source,tmp.path()).unwrap();assert_eq!(report.suspended_sends,1);
+        let restored=Store::open(Path::new(&report.directory)).unwrap();
+        assert_eq!(restored.password(&a.id).unwrap(),"fixture-secret");
+        assert_eq!(restored.outbox().unwrap()[0].state,"uncertain");
+        let found=restored.search_messages(None,None,false,false,"",0,super::super::SearchFilters{has_attachments:Some(true),attachment_name:"LEGACY.PDF".into(),..Default::default()}).unwrap();
+        assert_eq!(found.len(),1);assert_eq!(found[0].attachment_count,1);
+        assert_eq!(hash_file(&source.join(DB)).unwrap(),manifest.db_sha256);
+        assert!(current.accounts().unwrap().is_empty());
+    }
     #[test]fn snapshot_restore_and_queue_safety(){
         let tmp=tempfile::tempdir().unwrap();let mut s=Store::open(&tmp.path().join("live")).unwrap();let a=s.add_account(input()).unwrap();
         let mail=super::super::Compose{account_id:a.id.clone(),to:"receiver@example.invalid".into(),cc:String::new(),bcc:String::new(),subject:"Queued".into(),body:"Only fixture".into(),html:None,attachments:Vec::new(),in_reply_to:None,references:None,save_sent_copy:false};

@@ -65,7 +65,52 @@ const oauthForm=ref<OAuthRequest>({provider:'google',client_id:'',desktop_client
 const oauthWaiting=ref(false),oauthCanceling=ref(false)
 const editingOAuth=computed(()=>!!editId.value&&!['password','pop3'].includes(accounts.value.find(a=>a.id===editId.value)?.auth_kind||''))
 const advanced=ref(false)
-const blankFilters=()=>({sender:'',recipient:'',subject:'',label:'',fromDate:'',toDate:''})
+const groupThreads=ref(localStorage.getItem('groupThreads')==='on')
+watch(groupThreads,v=>localStorage.setItem('groupThreads',v?'on':'off'))
+const expandedThreads=ref<string[]>([])
+const threadKey=(m:Summary)=>JSON.stringify([m.account_id,m.thread_key||'row-'+m.id])
+const threadBuckets=computed(()=>{
+  const groups=new Map<string,Summary[]>()
+  for(const m of messages.value){
+    const key=threadKey(m)
+    const group=groups.get(key)
+    if(group)group.push(m);else groups.set(key,[m])
+  }
+  return groups
+})
+const visibleMessages=computed(()=>{
+  if(!groupThreads.value)return messages.value
+  return Array.from(threadBuckets.value.entries()).flatMap(([key,group])=>expandedThreads.value.includes(key)?group:group.slice(0,1))
+})
+const loadedThreadCount=(m:Summary)=>threadBuckets.value.get(threadKey(m))?.length||1
+const isThreadLeader=(m:Summary)=>threadBuckets.value.get(threadKey(m))?.[0]?.id===m.id
+function toggleThread(m:Summary){
+  const key=threadKey(m)
+  expandedThreads.value=expandedThreads.value.includes(key)?expandedThreads.value.filter(x=>x!==key):[...expandedThreads.value,key]
+}
+const conversationOpen=ref(false),conversationRows=ref<Summary[]>([]),conversationMore=ref(false),conversationLoading=ref(false)
+let conversationGeneration=0
+function resetConversation(){
+  conversationGeneration++;conversationOpen.value=false;conversationRows.value=[];conversationMore.value=false;conversationLoading.value=false
+}
+async function fetchConversation(reset=true){
+  const m=selected.value
+  if(!m||conversationLoading.value||!conversationOpen.value)return
+  const token=++conversationGeneration
+  conversationLoading.value=true
+  try{
+    const result=await api.conversation(m.id,reset?0:conversationRows.value.length)
+    if(token!==conversationGeneration)return
+    conversationRows.value=reset?result:[...conversationRows.value,...result]
+    conversationMore.value=result.length===100
+  }catch(e){if(token===conversationGeneration)error.value=errorText(e)}
+  finally{if(token===conversationGeneration)conversationLoading.value=false}
+}
+function toggleConversation(){
+  if(conversationOpen.value){resetConversation();return}
+  conversationOpen.value=true;void fetchConversation()
+}
+const blankFilters=()=>({sender:'',recipient:'',subject:'',label:'',fromDate:'',toDate:'',attachmentMode:'any' as 'any'|'with'|'without',attachmentName:''})
 const filters=ref(blankFilters()),appliedFilters=ref<SearchFilters>({sender:'',recipient:'',subject:'',since:null,until:null})
 const batchIds=ref<number[]>([]),batchDestination=ref('')
 const selectedRows=computed(()=>messages.value.filter(m=>batchIds.value.includes(m.id)))
@@ -83,7 +128,7 @@ function localDate(s:string,next=false):number|null{
 function applySearch(){
   const f=filters.value,since=localDate(f.fromDate),until=localDate(f.toDate,true)
   if(since!==null&&until!==null&&since>=until){error.value=t('Start date must not be after end date.','开始日期不能晚于结束日期。');return}
-  activeSavedId.value='';appliedFilters.value={sender:f.sender,recipient:f.recipient,subject:f.subject,label:f.label,since,until}
+  activeSavedId.value='';appliedFilters.value={sender:f.sender,recipient:f.recipient,subject:f.subject,label:f.label,since,until,has_attachments:f.attachmentMode==='any'?null:f.attachmentMode==='with',attachment_name:f.attachmentMode==='without'?'':f.attachmentName}
   void load()
 }
 function clearSearch(){query.value='';filters.value=blankFilters();applySearch()}
@@ -154,7 +199,7 @@ const outboxState=(o:OutboxItem)=>({queued:t('Queued','待发送'),sending:t('Se
 function dateInput(n:number|null,exclusive=false){if(n===null)return '';const d=new Date(n*1000-(exclusive?1:0));return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function useSavedSearch(search:SavedSearch){
   organizerTab.value=null;activeSavedId.value=search.id;mode.value=search.mode as View;accountId.value=search.account_id;folderName.value=search.folder
-  query.value=search.query;appliedFilters.value={...search.filters};filters.value={sender:search.filters.sender,recipient:search.filters.recipient,subject:search.filters.subject,label:search.filters.label||'',fromDate:dateInput(search.filters.since),toDate:dateInput(search.filters.until,true)};advanced.value=false;void load()
+  query.value=search.query;appliedFilters.value={...search.filters};filters.value={sender:search.filters.sender,recipient:search.filters.recipient,subject:search.filters.subject,label:search.filters.label||'',fromDate:dateInput(search.filters.since),toDate:dateInput(search.filters.until,true),attachmentMode:search.filters.has_attachments==null?'any':search.filters.has_attachments?'with':'without',attachmentName:search.filters.attachment_name||''};advanced.value=false;void load()
 }
 function viewLabel(name:string){
   activeSavedId.value='';mode.value='all';accountId.value=null;folderName.value='INBOX';query.value='';filters.value={...blankFilters(),label:name};appliedFilters.value={sender:'',recipient:'',subject:'',label:name,since:null,until:null};advanced.value=false;void load()
@@ -210,7 +255,7 @@ async function refreshDrafts(){drafts.value=await api.drafts()}
 async function load(reset=true,preserve=false){
   const token=++generation
   const previous=preserve?selected.value:null
-  if(reset){offset.value=0;selected.value=null;invitations.value=[];messageLabels.value=[];preview.value=null;batchIds.value=[];batchDestination.value='';detailGeneration++}
+  if(reset){offset.value=0;expandedThreads.value=[];resetConversation();selected.value=null;invitations.value=[];messageLabels.value=[];preview.value=null;batchIds.value=[];batchDestination.value='';detailGeneration++}
   if(mode.value==='outbox'){messages.value=[];more.value=false;loading.value=false;try{await refreshOutbox()}catch(e){error.value=errorText(e)}return}
   if(mode.value==='drafts'){messages.value=[];more.value=false;loading.value=false;try{await refreshDrafts()}catch(e){error.value=errorText(e)}return}
   loading.value=true
@@ -218,8 +263,9 @@ async function load(reset=true,preserve=false){
     const folder=mode.value==='folder'?folderName.value:mode.value==='inbox'||mode.value==='unread'?'INBOX':null
     const result=await api.messages(accountId.value,folder,mode.value==='unread',mode.value==='starred',query.value,reset?0:offset.value,appliedFilters.value)
     if(token!==generation)return
-    messages.value=reset?result:[...messages.value,...result]
-    offset.value=messages.value.length;more.value=result.length===100
+    const existing=new Set(messages.value.map(m=>m.id))
+    messages.value=reset?result:[...messages.value,...result.filter(m=>!existing.has(m.id))]
+    offset.value=(reset?0:offset.value)+result.length;more.value=result.length===100
     if(previous&&messages.value.some(m=>m.id===previous.id))await open(previous)
   }catch(e){if(token===generation)error.value=errorText(e)}
   finally{if(token===generation)loading.value=false}
@@ -294,7 +340,16 @@ async function sync(all=false,automatic=false){await run(async()=>{
   if(failures.length)error.value=failures.join('\n')
 })}
 async function remove(){const a=currentAccount.value;if(!a||!confirm(t('Remove this account and its local cache? Server mail is not deleted.','移除此账号及本地缓存？不会删除服务器邮件。')))return;await run(async()=>{await api.remove(a.id);await refreshAccounts();await refreshDrafts();await refreshOrganizer();await refreshOutbox();view(null)})}
-async function open(m:Summary){const token=++detailGeneration;try{const [result,categories,meetings]=await Promise.all([api.message(m.id),api.messageLabels(m.id),api.invitations(m.id).catch(()=>[] as Invitation[])]);if(token===detailGeneration){selected.value=result;invitations.value=meetings;messageLabels.value=categories;destination.value='';readMode.value=result.html!==null?'html':'plain';preview.value=null}}catch(e){if(token===detailGeneration)error.value=errorText(e)}}
+async function open(m:Summary,keepConversation=false){
+  const token=++detailGeneration;resetConversation()
+  try{
+    const [result,categories,meetings]=await Promise.all([api.message(m.id),api.messageLabels(m.id),api.invitations(m.id).catch(()=>[] as Invitation[])])
+    if(token!==detailGeneration)return
+    selected.value=result;invitations.value=meetings;messageLabels.value=categories;destination.value='';readMode.value=result.html!==null?'html':'plain';preview.value=null
+    if(groupThreads.value&&messages.value.some(row=>row.id===m.id)&&!isThreadLeader(m)&&!expandedThreads.value.includes(threadKey(m)))expandedThreads.value.push(threadKey(m))
+    if(keepConversation&&result.thread_count>1){conversationOpen.value=true;void fetchConversation()}
+  }catch(e){if(token===detailGeneration)error.value=errorText(e)}
+}
 async function toggleSeen(){const m=selected.value;if(!m)return;await run(async()=>{await api.seen(m.id,!m.seen);await refreshAccounts();await load(true,true)})}
 async function toggleStar(){const m=selected.value;if(!m)return;await run(async()=>{await api.star(m.id,!m.starred);await load(true,true)})}
 async function moveTo(name:string){
@@ -553,12 +608,20 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
       <form v-if="advanced&&mode!=='drafts'&&mode!=='outbox'" class="advanced-search" @submit.prevent="applySearch">
         <label>{{t('Sender','发件人')}}<input v-model="filters.sender"></label><label>{{t('Recipient','收件人')}}<input v-model="filters.recipient"></label>
         <label>{{t('Subject','主题')}}<input v-model="filters.subject"></label><label>{{t('Category','分类')}}<select v-model="filters.label"><option value="">{{t('All categories','全部分类')}}</option><option v-for="l in labels" :key="l.name" :value="l.name">{{l.name}}</option></select></label>
+        <label>{{t('Attachments','附件')}}<select v-model="filters.attachmentMode" @change="filters.attachmentMode==='without'&&(filters.attachmentName='')"><option value="any">{{t('Any','不限')}}</option><option value="with">{{t('With attachments','有附件')}}</option><option value="without">{{t('Without attachments','无附件')}}</option></select></label>
+        <label>{{t('Attachment filename contains','附件名称包含')}}<input v-model="filters.attachmentName" :disabled="filters.attachmentMode==='without'" placeholder="report.pdf"></label>
         <div class="search-dates"><label>{{t('From','开始日期')}}<input v-model="filters.fromDate" type="date"></label><label>{{t('Through','结束日期')}}<input v-model="filters.toDate" type="date"></label></div>
         <div class="search-filter-actions"><button type="button" @click="clearSearch">{{t('Clear','清除')}}</button><button class="primary">{{t('Apply filters','应用筛选')}}</button></div>
       </form>
-      <div class="list-meta">{{mode==='outbox'?currentOutbox.length:mode==='drafts'?currentDrafts.length:messages.length}} {{t('loaded','封已加载')}} <span v-if="loading">{{t('Loading…','加载中…')}}</span></div>
+      <div class="list-meta">{{mode==='outbox'?currentOutbox.length:mode==='drafts'?currentDrafts.length:messages.length}} {{t('loaded','封已加载')}} <span v-if="loading">{{t('Loading…','加载中…')}}</span>
+        <template v-if="mode!=='drafts'&&mode!=='outbox'">
+          <label class="thread-mode"><input type="checkbox" v-model="groupThreads">{{t('Group loaded conversations','按会话分组')}}</label>
+          <span v-if="groupThreads">{{threadBuckets.size}} {{t('loaded conversations','个已加载会话')}}</span>
+          <span v-if="appliedFilters.has_attachments!==null&&appliedFilters.has_attachments!==undefined||appliedFilters.attachment_name" class="attachment-filter-active">{{t('Attachment filter active','附件筛选生效')}}</span>
+        </template>
+      </div>
       <div v-if="mode!=='drafts'&&mode!=='outbox'&&messages.length" class="batch-toolbar">
-        <label class="batch-select"><input type="checkbox" :checked="messages.every(m=>batchIds.includes(m.id))" :disabled="busy" @change="toggleAllBatch">{{batchIds.length?t('Selected ','已选 ')+batchIds.length:t('Select loaded','选择已加载')}}</label>
+        <label class="batch-select"><input type="checkbox" :checked="messages.every(m=>batchIds.includes(m.id))" :disabled="busy" @change="toggleAllBatch">{{batchIds.length?t('Selected ','已选 ')+batchIds.length:groupThreads?t('Select loaded (including collapsed)','选择已加载（含折叠）'):t('Select loaded','选择已加载')}}</label>
         <template v-if="batchIds.length">
           <button :disabled="busy" @click="applyBatch('read')">{{t('Read','已读')}}</button><button :disabled="busy" @click="applyBatch('unread')">{{t('Unread','未读')}}</button>
           <button :disabled="busy" @click="applyBatch('star')">{{t('Star','星标')}}</button><button :disabled="busy" @click="applyBatch('unstar')">{{t('Unstar','取消星标')}}</button>
@@ -581,9 +644,9 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
         <div class="empty" v-if="!currentDrafts.length"><span>✎</span><p>{{t('No local drafts','没有本地草稿')}}</p></div>
       </div>
       <div v-else class="items">
-        <div v-for="m in messages" :key="m.id" class="mail-select-row" :class="{checked:batchIds.includes(m.id)}"><label class="mail-checkbox" :title="t('Select message','选择邮件')"><input type="checkbox" :checked="batchIds.includes(m.id)" :disabled="busy" :aria-label="t('Select message','选择邮件')" @change="toggleBatch(m.id)"></label><button class="mail-row" :class="{selected:selected?.id===m.id,unseen:!m.seen}" @click="open(m)" @dblclick="detachReader(m)">
-          <div class="mail-line"><span class="dot" :style="{background:owner(m.account_id)?.color||'#aaa'}"></span><strong>{{m.sender||t('(Unknown sender)','（未知发件人）')}}</strong><span v-if="m.starred" class="star">★</span><time>{{date(m.timestamp)}}</time></div>
-          <div class="subject">{{m.subject||t('(No subject)','（无主题）')}}</div><small>{{owner(m.account_id)?.name}}<template v-if="m.folder!=='INBOX'"> · {{folderOf(m)?.label||m.folder}}</template></small>
+        <div v-for="m in visibleMessages" :key="m.id" class="mail-select-row" :class="{checked:batchIds.includes(m.id),'thread-child':groupThreads&&!isThreadLeader(m)}"><button v-if="groupThreads&&isThreadLeader(m)&&loadedThreadCount(m)>1" type="button" class="thread-toggle" :aria-expanded="expandedThreads.includes(threadKey(m))" :aria-label="expandedThreads.includes(threadKey(m))?t('Collapse conversation','折叠会话'):t('Expand conversation','展开会话')" @click="toggleThread(m)">{{expandedThreads.includes(threadKey(m))?'⌄':'›'}}<small>{{loadedThreadCount(m)}}</small></button><label class="mail-checkbox" :title="t('Select message','选择邮件')"><input type="checkbox" :checked="batchIds.includes(m.id)" :disabled="busy" :aria-label="t('Select message','选择邮件')" @change="toggleBatch(m.id)"></label><button class="mail-row" :class="{selected:selected?.id===m.id,unseen:!m.seen}" @click="open(m)" @dblclick="detachReader(m)">
+          <div class="mail-line"><span class="dot" :style="{background:owner(m.account_id)?.color||'#aaa'}"></span><strong>{{m.sender||t('(Unknown sender)','（未知发件人）')}}</strong><span v-if="m.attachment_count" class="mail-meta-icon" :title="m.attachment_count+' '+t('attachments','个附件')">▤ {{m.attachment_count}}</span><span v-if="m.starred" class="star">★</span><time>{{date(m.timestamp)}}</time></div>
+          <div class="subject">{{m.subject||t('(No subject)','（无主题）')}}</div><small>{{owner(m.account_id)?.name}}<template v-if="m.folder!=='INBOX'"> · {{folderOf(m)?.label||m.folder}}</template><span v-if="m.thread_count>1" class="thread-count" :title="t('Cached conversation size (all folders in this account)','本账号全部文件夹的本地会话数量')"> · {{m.thread_count}} {{t('in thread','封会话邮件')}}</span></small>
         </button></div>
         <div class="empty" v-if="!messages.length&&!loading"><span>✉</span><p>{{t('No cached messages','没有本地邮件')}}</p><button v-if="sendingAccounts.length&&currentAccount?.auth_kind!=='local'&&currentFolder?.available!==false" @click="sync()" :disabled="busy">{{t('Sync mail','同步邮件')}}</button></div>
         <button v-if="more" class="load-more" @click="load(false)" :disabled="loading">{{t('Load more','加载更多')}}</button>
@@ -602,6 +665,18 @@ onUnmounted(()=>{if(timer!==undefined)clearInterval(timer);if(draftTimer!==undef
         <article>
           <InvitationPanel v-if="invitations.length" :zh="zh" :message-id="selected.id" :invitations="invitations" :accounts="accounts" :disabled="busy" @compose="handleCompose" @status="status=$event" @error="error=$event"/>
           <h2>{{selected.subject||t('(No subject)','（无主题）')}}</h2><div class="sender">{{selected.sender}}</div><div class="muted">{{t('To: ','收件人：')}}{{selected.recipients}}</div><div class="muted">{{owner(selected.account_id)?.email}} · {{date(selected.timestamp)}}</div><div v-if="messageLabels.length" class="message-labels"><button v-for="label in messageLabels" :key="label" @click="viewLabel(label)">{{label}}</button></div>
+          <section v-if="selected.thread_count>1" class="conversation-panel">
+            <button class="conversation-heading" type="button" :aria-expanded="conversationOpen" @click="toggleConversation">
+              <span>{{conversationOpen?'⌄':'›'}} {{t('Conversation','邮件会话')}} ({{selected.thread_count}})</span><small>{{t('All cached folders in this account','本账号全部本地文件夹')}}</small>
+            </button>
+            <div v-if="conversationOpen" class="conversation-items">
+              <button v-for="m in conversationRows" :key="m.id" type="button" class="conversation-row" :class="{active:m.id===selected.id}" :disabled="m.id===selected.id" @click="open(m,true)">
+                <span class="conversation-subject">{{m.subject||t('(No subject)','（无主题）')}}</span><time>{{date(m.timestamp)}}</time><small>{{m.sender}} · {{folderOf(m)?.label||m.folder}}</small><small v-if="m.attachment_count">▤ {{m.attachment_count}}</small>
+              </button>
+              <p v-if="conversationLoading" class="hint">{{t('Loading…','加载中…')}}</p>
+              <button v-if="conversationMore" class="load-more" :disabled="conversationLoading" @click="fetchConversation(false)">{{t('Load older messages','加载更早的邮件')}}</button>
+            </div>
+          </section>
           <div v-if="selected.attachments.length" class="attachment-panel">
             <div class="attachment-title">{{t('Attachments','附件')}} ({{selected.attachments.length}})</div>
             <div class="attachment-row" v-for="a in selected.attachments" :key="a.index">

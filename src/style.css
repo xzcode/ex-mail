@@ -190,3 +190,22 @@
 .standalone-compose .modal-head h2{font-size:18px}.standalone-compose .compose-window-actions button{min-height:31px}
 
 .close-confirm-overlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:18px;background:#101c2d80}.close-confirm-modal{width:min(480px,100%)}.close-confirm-modal p{line-height:1.6;margin:4px 0;color:var(--muted)}.close-confirm-modal .modal-actions{flex-wrap:wrap}
+
+/* Indexed conversation view and attachment search */
+.list-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px}
+.thread-mode{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.thread-mode input{min-height:0;margin:0;accent-color:var(--accent)}
+.attachment-filter-active{color:var(--accent);font-weight:600}
+.thread-toggle{align-self:stretch;flex:0 0 24px;min-width:0;padding:3px 1px;border:0;border-right:1px solid var(--border);border-radius:0;background:var(--bar);color:var(--accent);font-size:17px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
+.thread-toggle small{font-size:10px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.thread-child{margin-left:16px;border-left:2px solid var(--border)}
+.mail-meta-icon{color:var(--muted);white-space:nowrap;font-size:10px}
+.thread-count{color:var(--accent)}
+.conversation-panel{border:1px solid var(--border);border-radius:6px;margin-top:14px;overflow:hidden;background:var(--bar)}
+.conversation-heading{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;border:0;border-radius:0;background:transparent;text-align:left;font-weight:600}
+.conversation-heading small{font-weight:400;color:var(--muted)}
+.conversation-items{border-top:1px solid var(--border);max-height:300px;overflow:auto}
+.conversation-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;text-align:left;width:100%;background:var(--surface);border:0;border-bottom:1px solid var(--border);border-radius:0;padding:9px 12px}
+.conversation-row.active{background:var(--active);opacity:1;color:var(--accent)}
+.conversation-subject,.conversation-row small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conversation-row time,.conversation-row small{font-size:11px;color:var(--muted)}

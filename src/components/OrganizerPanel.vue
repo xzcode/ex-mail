@@ -14,7 +14,7 @@ const busy=ref(false),error=ref(''),status=ref(''),keyword=ref(''),editing=ref(f
 const blankContact=():Contact=>({id:'',email:'',name:'',group_name:'',notes:''})
 const blankTemplate=():MailTemplate=>({id:'',name:'',subject:'',body:'',html:null})
 const blankRule=():MailRule=>({id:'',name:'',account_id:null,enabled:true,sender:'',recipient:'',subject:'',body:'',label:'',match_any:false})
-const blankSearch=():SavedSearch=>({...props.searchSeed,id:'',name:'',filters:{...props.searchSeed.filters}})
+const blankSearch=():SavedSearch=>({...props.searchSeed,id:'',name:'',filters:{has_attachments:null,attachment_name:'',...props.searchSeed.filters}})
 const contact=ref(blankContact()),template=ref(blankTemplate()),rule=ref(blankRule()),search=ref(blankSearch())
 const matches=ref<number|null>(null)
 const selectedId=computed(()=>tab.value==='contacts'?contact.value.id:tab.value==='templates'?template.value.id:tab.value==='rules'?rule.value.id:search.value.id)
@@ -124,6 +124,7 @@ onMounted(()=>run(async()=>{await refresh();if(tab.value==='searches')add()}))
                 <label>{{t('Search name','搜索名称')}}<input v-model="search.name" required></label>
                 <label>{{t('Keywords','关键词')}}<input v-model="search.query"></label>
                 <div class="organizer-fields"><label>{{t('Sender','发件人')}}<input v-model="search.filters.sender"></label><label>{{t('Recipient','收件人')}}<input v-model="search.filters.recipient"></label><label>{{t('Subject','主题')}}<input v-model="search.filters.subject"></label><label>{{t('Category','分类')}}<input v-model="search.filters.label"></label></div>
+                <div class="organizer-fields"><label>{{t('Attachments','附件')}}<select v-model="search.filters.has_attachments" @change="search.filters.has_attachments===false&&(search.filters.attachment_name='')"><option :value="null">{{t('Any','不限')}}</option><option :value="true">{{t('With attachments','有附件')}}</option><option :value="false">{{t('Without attachments','无附件')}}</option></select></label><label>{{t('Attachment filename contains','附件名称包含')}}<input v-model="search.filters.attachment_name" :disabled="search.filters.has_attachments===false"></label></div>
                 <div class="notice">{{t('Scope: ','范围：')}}{{search.account_id?accounts.find(a=>a.id===search.account_id)?.name||search.account_id:t('All accounts','全部账号')}} · {{search.mode==='folder'?search.folder:search.mode}}</div>
                 <button v-if="search.id" type="button" @click="useSearch">{{t('Open saved search','打开保存的搜索')}}</button>
               </template>
