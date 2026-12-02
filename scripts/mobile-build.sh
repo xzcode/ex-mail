@@ -42,7 +42,11 @@ PY
       test -f "$icon_dir/android/mipmap-mdpi/ic_launcher.png"
       cp -a "$icon_dir/android/." src-tauri/gen/android/app/src/main/res/
     )
-    npm run tauri -- android build --ci --debug --apk --target "$target"
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      bash scripts/android-build-retry.sh "$target"
+    else
+      npm run tauri -- android build --ci --debug --apk --target "$target"
+    fi
     find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print
     ;;
   ios)
