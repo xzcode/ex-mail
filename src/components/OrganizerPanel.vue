@@ -85,7 +85,7 @@ onMounted(()=>run(async()=>{await refresh();if(tab.value==='searches')add()}))
 <template>
   <div class="overlay">
     <section class="modal organizer-modal">
-      <div class="modal-head"><h2>{{t('Mail EX organizer','邮件管理中心')}}</h2><button :disabled="busy" @click="emit('close')">×</button></div>
+      <div class="modal-head"><h2>{{t('EX Mail organizer','邮件管理中心')}}</h2><button :disabled="busy" @click="emit('close')">×</button></div>
       <div class="organizer-tabs"><button v-for="k in tabs" :key="k" :class="{active:tab===k}" :disabled="busy" @click="tab=k">{{tabName(k)}}</button></div>
       <div class="organizer-grid">
         <aside class="organizer-list">

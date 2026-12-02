@@ -115,7 +115,7 @@ fn schema_signature(db:&Connection)->Result<Vec<(String,String,String)>>{
 }
 fn check_snapshot(db:&Connection,expected:&[(String,String,String)],schema:i64)->Result<()>{
     let v:i64=db.query_row("PRAGMA user_version",[],|r|r.get(0))?;
-    if v!=schema||schema_signature(db)?!=expected{bail!("Backup schema differs from this Mail EX version")}
+    if v!=schema||schema_signature(db)?!=expected{bail!("Backup schema differs from this EX Mail version")}
     let result:String=db.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
     if result!="ok"{bail!("Backup database integrity check failed")}
     let bad:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",[],|r|r.get(0))?;

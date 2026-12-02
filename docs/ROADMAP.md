@@ -13,3 +13,7 @@
 - M10: desktop sync reliability, persistent UID checkpoints, IMAP folder management, batch connection reuse, verified MOVE identity, optional desktop IDLE and Android/iOS mobile source foundation. Shared native entry, compact layout, native document import source for both mobile platforms, Android attachment save/share and document export source implemented; core, frontend and Linux checks passed. v0.1.2 Linux DEB candidate built and extracted-package startup verified, publication pending. Android/iOS native builds and acceptance, native iOS export/share, mobile OAuth and OS lifecycle remain pending. Optional self-hosted sync and opt-in AI remain later work. See [MOBILE.md](MOBILE.md).
 
 See [M2/M3 notes](M2_M3.md), [M3 MIME notes](M3_MIME.md), [M4/M5 notes](M4_M5.md), [M5/M6 notes](M5_M6.md), [M7 notes](M7.md), [M8 notes](M8.md), [M9 notes](M9.md) and [build evidence](BUILD_EVIDENCE.md). Never equate loopback verification with provider or native desktop acceptance.
+
+## Rename and next acceptance gate
+
+EX Mail uses `xzcode/ex-mail`. M10-B2 ARM64 debug packaging was verified on the previous brand; renamed build, x86_64 emulator startup, IPC readiness, device TLS/file-picker checks and production signing remain acceptance gates. New automated verification uses GitHub-hosted runners. Existing application identifiers and persisted formats remain stable. Do not publish old candidates under a new name.

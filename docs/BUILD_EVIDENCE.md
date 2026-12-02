@@ -79,7 +79,7 @@ Native Tauri desktop build/runtime (GTK/WebKitGTK dependencies not present on th
 - Windows x64 job 140445988138 in GitHub Actions run 45981417804 completed successfully (core tests, release NSIS installer, lockfile check and upload). Downloaded artifact 15189673587, matched GitHub's artifact archive digest and verified the installer PE header. No actual Windows GUI/installation smoke was performed.
 - Final source Linux regression: `cargo test --manifest-path core/Cargo.toml --offline --locked -j 2`, 17/17 unit tests passed. `python3 scripts/protocol-fixture.py`, 2/2 local TLS integration tests passed (3.20s).
 - macOS ARM64 job 140445988155 generated ad-hoc signed DMG, but old post-bundle check failed because Tauri removed the intermediate app. Intel job was still building at the last check. Corrected workflow `31d168400e7d6ed83003ef1bec717a9b637f4e0f` mounts and verifies the completed DMG. Its dispatch was blocked during the previous work round; no final macOS artifact uploaded to the release.
-- Public GitHub pre-release ID 460455442, tag v0.1.0, target commit `21f26bf`, confirmed publication after all four assets uploaded and verified. [Release](https://github.com/xzcode/mail-ex/releases/tag/v0.1.0).
+- Public GitHub pre-release ID 460455442, tag v0.1.0, target commit `21f26bf`, confirmed publication after all four assets uploaded and verified. [Release](https://github.com/xzcode/ex-mail/releases/tag/v0.1.0).
 
 | Asset | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -102,7 +102,7 @@ The release includes SHA256SUMS.txt and build-manifest.json. Windows is unsigned
 
 ## v0.1.1 Linux preview publication — 2026-11-30
 
-- Published pre-release https://github.com/xzcode/mail-ex/releases/tag/v0.1.1 (release ID 462778302); tag resolved to exact commit `9da3b22a8c31d92bdbd7b865fdbfd0cd003f5162`. Old v0.1.0 assets unchanged.
+- Published pre-release https://github.com/xzcode/ex-mail/releases/tag/v0.1.1 (release ID 462778302); tag resolved to exact commit `9da3b22a8c31d92bdbd7b865fdbfd0cd003f5162`. Old v0.1.0 assets unchanged.
 - `Mail-EX-0.1.1-linux-x86_64.deb`: 8,847,094 bytes; SHA-256 `6b6014708550263daaff86ce8ece768eea1aaee0abb9697be9c74654b1ea7fce`. Uploaded alongside SHA256SUMS.txt and build-manifest.json. Asset names, byte counts and available digests checked before publication.
 - Build: locked offline optimized native Rust compilation (2m29s), TypeScript and Vite, Tauri DEB bundling. Exact tracked source hashes checked. Package metadata mail-ex/0.1.1/amd64; dynamic libraries resolved in Debian build environment. Non-root, network-isolated extracted binary Xvfb startup reported MAIL_EX_RELEASE_FRONTEND_READY and passed IPC smoke. AT-SPI bus warning in isolated test environment; no functional startup failure. Log: `/app/agent/mail-ex-validation/m9-v011-verify.log`.
 - Draft-close regression previously passed on same app code before version-only bump. No real provider login/send or full target-machine install/runtime test claimed. Windows/macOS 0.1.1 remain pending. Use existing manual workflow on `release/v0.1.1` for desktop builds, verify exact source and assets before adding; do not overwrite or relabel old binaries. Prior automatic macOS dispatch restriction remains.

@@ -87,7 +87,7 @@ fn parse_callback(target:&str,state:&str)->Callback{
     match code{Some(c) if !c.is_empty()&&!c.chars().any(char::is_control)=>Callback::Code(c),_=>Callback::Ignore}
 }
 fn respond(stream:&mut TcpStream,ok:bool){
-    let (status,body)=if ok{("200 OK","Authorization response received. Return to Mail EX to continue.")}else{("400 Bad Request","This authorization response was not accepted.")};
+    let (status,body)=if ok{("200 OK","Authorization response received. Return to EX Mail to continue.")}else{("400 Bad Request","This authorization response was not accepted.")};
     let _=write!(stream,"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len());
 }
 fn callback(listener:TcpListener,state:&str,cancel:&AtomicBool)->Result<String>{

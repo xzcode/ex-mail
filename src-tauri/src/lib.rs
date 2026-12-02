@@ -83,7 +83,7 @@ struct DataLocation {active:PathBuf,settings:PathBuf}
 fn configured_location(settings:&Path,default:&Path)->anyhow::Result<PathBuf>{
     if !settings.exists(){return Ok(default.to_path_buf())}
     let path:PathBuf=serde_json::from_reader(fs::File::open(settings)?)?;
-    if !path.is_absolute()||!path.join("mail.sqlite3").is_file()||!path.join("vault.key").is_file(){anyhow::bail!("Configured mail storage is unavailable; restore the directory before starting Mail EX")}
+    if !path.is_absolute()||!path.join("mail.sqlite3").is_file()||!path.join("vault.key").is_file(){anyhow::bail!("Configured mail storage is unavailable; restore the directory before starting EX Mail")}
     Ok(path)
 }
 fn set_next_location(settings:&Path,path:&Path)->anyhow::Result<()>{
@@ -185,7 +185,7 @@ async fn sync_account(app:AppHandle,id:String,folder:Option<String>,all_folders:
             !cancel.load(Ordering::Acquire)
         })?;
         if result.added>0&&s.notification_enabled().unwrap_or(false){
-            let _=handle.notification().builder().title("Mail EX").body(format!("{} newly synchronized messages",result.added)).show();
+            let _=handle.notification().builder().title("EX Mail").body(format!("{} newly synchronized messages",result.added)).show();
         }
         Ok(result)
     }).await
@@ -396,7 +396,7 @@ async fn create_backup(app:AppHandle)->Result<Option<SnapshotReport>,String>{
 async fn restore_backup(app:AppHandle)->Result<Option<SnapshotReport>,String>{
     let handle=app.clone();let settings=app.state::<DataLocation>().settings.clone();
     work(app,move|s|{
-        let Some(source)=handle.dialog().file().set_title("Choose trusted Mail EX backup folder").blocking_pick_folder()else{return Ok(None)};
+        let Some(source)=handle.dialog().file().set_title("Choose trusted EX Mail backup folder").blocking_pick_folder()else{return Ok(None)};
         let Some(parent)=handle.dialog().file().set_title("Choose parent directory for restored data").blocking_pick_folder()else{return Ok(None)};
         let result=s.restore_backup(&picked(source)?,&picked(parent)?)?;
         set_next_location(&settings,Path::new(&result.directory))?;Ok(Some(result))
@@ -517,14 +517,14 @@ pub fn run(){
         app.manage(BatchJob::default());
         app.manage(IdleJobs::default());
         #[cfg(desktop)]
-        if let Err(_error)=lifecycle::install(app.handle()){eprintln!("Mail EX system tray unavailable");}
+        if let Err(_error)=lifecycle::install(app.handle()){eprintln!("EX Mail system tray unavailable");}
         let reminder_dir=dir.clone();
         let reminder_handle=app.handle().clone();
         std::thread::spawn(move||loop {
             let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
             if let Ok(count)=Store::open(&reminder_dir).and_then(|mut store|store.claim_reminders(now)){
                 if count>0{
-                    let _=reminder_handle.notification().builder().title("Mail EX").body(format!("{count} calendar reminder(s)")).show();
+                    let _=reminder_handle.notification().builder().title("EX Mail").body(format!("{count} calendar reminder(s)")).show();
                     let _=reminder_handle.emit("calendar-reminder",count);
                 }
             }
@@ -537,7 +537,7 @@ pub fn run(){
             std::thread::sleep(std::time::Duration::from_secs(5));
         });
         Ok(())
-    }).invoke_handler(tauri::generate_handler![list_accounts,add_account,authorize_account,cancel_oauth,update_account,remove_account,list_folders,refresh_folders,create_folder,rename_folder,delete_folder,test_account,sync_account,cancel_sync,idle_watch,stop_idle,cancel_batch,platform_mobile,platform_kind,list_messages,list_conversation,get_message,set_seen,set_starred,move_message,batch_messages,list_drafts,get_draft,save_draft,delete_draft,compose_from,attachment_preview,attachment_save,attachment_share,send_mail,list_contacts,save_contact,delete_contact,list_templates,save_template,delete_template,list_saved_searches,save_search,delete_search,list_rules,save_rule,delete_rule,preview_rule,apply_rule,list_labels,message_labels,list_outbox,enqueue_mail,dispatch_outbox,cancel_outbox,mark_interrupted_outbox,copy_outbox,delete_outbox,storage_stats,pending_storage,import_mail_files,export_mail_eml,export_mail_mbox,delete_local_mail,import_contacts_csv,export_contacts_csv,import_accounts_json,export_accounts_json,cache_preview,clear_cache,optimize_storage,create_backup,restore_backup,copy_storage,add_pop_account,list_calendar_events,save_calendar_event,delete_calendar_event,list_calendar_sources,add_calendar_source,remove_calendar_source,sync_calendar,import_calendar_ics,export_calendar_ics,message_invitations,add_invitation,invitation_reply,meeting_invitation,notification_enabled,set_notifications,windows::open_compose_window,windows::close_compose_window,windows::open_reader_window,windows::reader_snapshot,windows::frontend_ready,lifecycle::tray_available,lifecycle::hide_main_to_tray,lifecycle::quit_desktop]).run(tauri::generate_context!()).expect("Mail EX desktop startup failed");
+    }).invoke_handler(tauri::generate_handler![list_accounts,add_account,authorize_account,cancel_oauth,update_account,remove_account,list_folders,refresh_folders,create_folder,rename_folder,delete_folder,test_account,sync_account,cancel_sync,idle_watch,stop_idle,cancel_batch,platform_mobile,platform_kind,list_messages,list_conversation,get_message,set_seen,set_starred,move_message,batch_messages,list_drafts,get_draft,save_draft,delete_draft,compose_from,attachment_preview,attachment_save,attachment_share,send_mail,list_contacts,save_contact,delete_contact,list_templates,save_template,delete_template,list_saved_searches,save_search,delete_search,list_rules,save_rule,delete_rule,preview_rule,apply_rule,list_labels,message_labels,list_outbox,enqueue_mail,dispatch_outbox,cancel_outbox,mark_interrupted_outbox,copy_outbox,delete_outbox,storage_stats,pending_storage,import_mail_files,export_mail_eml,export_mail_mbox,delete_local_mail,import_contacts_csv,export_contacts_csv,import_accounts_json,export_accounts_json,cache_preview,clear_cache,optimize_storage,create_backup,restore_backup,copy_storage,add_pop_account,list_calendar_events,save_calendar_event,delete_calendar_event,list_calendar_sources,add_calendar_source,remove_calendar_source,sync_calendar,import_calendar_ics,export_calendar_ics,message_invitations,add_invitation,invitation_reply,meeting_invitation,notification_enabled,set_notifications,windows::open_compose_window,windows::close_compose_window,windows::open_reader_window,windows::reader_snapshot,windows::frontend_ready,lifecycle::tray_available,lifecycle::hide_main_to_tray,lifecycle::quit_desktop]).run(tauri::generate_context!()).expect("EX Mail desktop startup failed");
 }
 
 #[cfg(mobile)]

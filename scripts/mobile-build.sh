@@ -34,7 +34,7 @@ from pathlib import Path
 p = Path("src-tauri/icons/icon.png")
 expected = json.loads(Path("assets/ex-brand/source.json").read_text())["files"][str(p)]["sha256"]
 if hashlib.sha256(p.read_bytes()).hexdigest() != expected:
-    raise SystemExit("Mail EX brand source hash mismatch")
+    raise SystemExit("EX Mail brand source hash mismatch")
 PY
       icon_dir=$(mktemp -d)
       trap 'rm -rf "$icon_dir"' EXIT

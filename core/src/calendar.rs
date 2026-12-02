@@ -189,7 +189,7 @@ fn validate_local(e:&CalendarEvent)->Result<()>{
 }
 fn make_ics(e:&CalendarEvent,method:Option<&str>)->Result<String>{
     validate_local(e)?;
-    let mut lines=vec!["BEGIN:VCALENDAR".into(),"VERSION:2.0".into(),"PRODID:-//Mail EX//Calendar//EN".into()];
+    let mut lines=vec!["BEGIN:VCALENDAR".into(),"VERSION:2.0".into(),"PRODID:-//EX Mail//Calendar//EN".into()];
     if let Some(m)=method{lines.push(format!("METHOD:{m}"))}
     lines.extend(["BEGIN:VEVENT".into(),format!("UID:{}",e.uid),format!("DTSTAMP:{}",dtstamp()),format!("SEQUENCE:{}",e.sequence),date_line("DTSTART",&e.start,e.all_day)?,date_line("DTEND",&e.end,e.all_day)?,format!("SUMMARY:{}",escape(&e.summary)),format!("DESCRIPTION:{}",escape(&e.description)),format!("LOCATION:{}",escape(&e.location))]);
     if !e.organizer.is_empty(){let a:lettre::Address=e.organizer.parse().map_err(|_|anyhow!("Invalid organizer"))?;lines.push(format!("ORGANIZER:mailto:{a}"));}
@@ -366,7 +366,7 @@ impl Store{
         let item=self.invitations(message_id)?.into_iter().nth(index).ok_or_else(||anyhow!("Invitation not found"))?;
         let e=item.event;
         if e.organizer.is_empty()||!e.attendees.iter().any(|x|x.eq_ignore_ascii_case(&a.email)){bail!("Selected mailbox is not an invited attendee or organizer is missing")}
-        let mut lines=vec!["BEGIN:VCALENDAR".into(),"VERSION:2.0".into(),"PRODID:-//Mail EX//Calendar//EN".into(),"METHOD:REPLY".into(),"BEGIN:VEVENT".into(),format!("UID:{}",e.uid),format!("DTSTAMP:{}",dtstamp()),format!("SEQUENCE:{}",e.sequence),format!("ORGANIZER:mailto:{}",e.organizer),format!("ATTENDEE;PARTSTAT={partstat}:mailto:{}",a.email)];
+        let mut lines=vec!["BEGIN:VCALENDAR".into(),"VERSION:2.0".into(),"PRODID:-//EX Mail//Calendar//EN".into(),"METHOD:REPLY".into(),"BEGIN:VEVENT".into(),format!("UID:{}",e.uid),format!("DTSTAMP:{}",dtstamp()),format!("SEQUENCE:{}",e.sequence),format!("ORGANIZER:mailto:{}",e.organizer),format!("ATTENDEE;PARTSTAT={partstat}:mailto:{}",a.email)];
         if let Some(r)=item.recurrence_line{lines.push(r)}
         // Retain DTSTART and DTEND for UTC / date / floating values; for TZID
         // responses omit them rather than introduce an undefined timezone.
