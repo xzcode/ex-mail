@@ -16,8 +16,8 @@ permissions:
 jobs:
   android:
     if: inputs.platform == 'android' || inputs.platform == 'both'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,10 +30,8 @@ jobs:
           java-version: '21'
       - name: Rust
         run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
-      - name: Android SDK
-        run: |
-          sdkmanager --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.2.12479018'
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Bootstrap Android SDK
+        run: bash scripts/setup-android-runner.sh build
       - run: npm ci --no-audit --no-fund
       - name: Build Android ARM64 debug APK
         run: bash scripts/mobile-build.sh android aarch64

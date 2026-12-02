@@ -65,7 +65,7 @@ jobs:
           if-no-files-found: error
   android-emulator:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -78,12 +78,8 @@ jobs:
           java-version: '21'
       - name: Rust
         run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
-      - name: Install SDK and emulator
-        shell: bash
-        run: |
-          sdkmanager --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.2.12479018' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+      - name: Bootstrap Android SDK and emulator
+        run: bash scripts/setup-android-runner.sh emulator
       - run: npm ci --no-audit --no-fund
       - name: Build x86_64 debug APK for the runner emulator
         run: bash scripts/mobile-build.sh android x86_64
@@ -94,6 +90,11 @@ jobs:
           test -n "$apk"
           bash scripts/verify-android-apk.sh "$apk" x86_64
           echo "EX_MAIL_APK=$(realpath "$apk")" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EX-Mail-android-x86_64-debug
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
       - name: Enable hardware acceleration and boot fresh emulator
         shell: bash
         run: |
@@ -102,8 +103,8 @@ jobs:
           sudo chmod 666 /dev/kvm
           emulator -accel-check
           echo no | avdmanager create avd --force --name exmail-ci --package 'system-images;android-35;google_apis;x86_64'
-          nohup emulator -avd exmail-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
-          adb -s emulator-5554 wait-for-device
+          nohup emulator -avd exmail-ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          timeout 180s adb -s emulator-5554 wait-for-device
           for i in $(seq 1 120); do
             if adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1; then
               adb -s emulator-5554 shell input keyevent 82
@@ -117,7 +118,7 @@ jobs:
         run: bash scripts/android-runner-smoke.sh "$EX_MAIL_APK"
       - name: Stop test emulator
         if: always()
-        run: adb -s emulator-5554 emu kill || true
+        run: command -v adb >/dev/null && adb -s emulator-5554 emu kill || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
