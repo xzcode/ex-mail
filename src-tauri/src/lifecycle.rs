@@ -19,11 +19,11 @@ fn show_main(app:&AppHandle){
 }
 #[cfg(desktop)]
 pub fn install(app:&AppHandle)->tauri::Result<()>{
-    let show=MenuItem::with_id(app,"mail-ex-show","Open Mail EX",true,None::<&str>)?;
+    let show=MenuItem::with_id(app,"mail-ex-show","Open EX Mail",true,None::<&str>)?;
     let sync=MenuItem::with_id(app,"mail-ex-sync","Sync inboxes",true,None::<&str>)?;
-    let quit=MenuItem::with_id(app,"mail-ex-quit","Quit Mail EX",true,None::<&str>)?;
+    let quit=MenuItem::with_id(app,"mail-ex-quit","Quit EX Mail",true,None::<&str>)?;
     let menu=Menu::with_items(app,&[&show,&sync,&quit])?;
-    let mut builder=TrayIconBuilder::with_id("mail-ex-tray").menu(&menu).tooltip("Mail EX").show_menu_on_left_click(false)
+    let mut builder=TrayIconBuilder::with_id("mail-ex-tray").menu(&menu).tooltip("EX Mail").show_menu_on_left_click(false)
         .on_menu_event(|app,event|match event.id().as_ref(){
             "mail-ex-show"=>show_main(app),
             "mail-ex-sync"=>{show_main(app);let _=app.emit_to("main","tray-sync",());},
@@ -59,7 +59,7 @@ pub async fn hide_main_to_tray(window:WebviewWindow,app:AppHandle)->Result<(),St
 #[tauri::command]
 pub async fn quit_desktop(window:WebviewWindow,app:AppHandle)->Result<(),String>{
     if window.label()!="main"{return Err("Quit from the main window".into())}
-    if app.webview_windows().keys().any(|label|label.starts_with("compose-")){return Err("Close all compose windows before quitting Mail EX".into())}
+    if app.webview_windows().keys().any(|label|label.starts_with("compose-")){return Err("Close all compose windows before quitting EX Mail".into())}
     tauri::async_runtime::spawn_blocking(move||{
         let gate=app.state::<DeliveryGate>();
         let _guard=gate.lock.try_lock().map_err(|_|"Mail delivery is in progress; wait for its result before quitting".to_string())?;
@@ -78,4 +78,4 @@ pub fn tray_available()->bool{false}
 pub async fn hide_main_to_tray()->Result<(),String>{Err("Mobile devices do not have a system tray".into())}
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn quit_desktop()->Result<(),String>{Err("Use the mobile operating system to leave Mail EX".into())}
+pub async fn quit_desktop()->Result<(),String>{Err("Use the mobile operating system to leave EX Mail".into())}

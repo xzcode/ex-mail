@@ -82,7 +82,7 @@ class Handler(socketserver.StreamRequestHandler):
 
 class IMAP(Handler):
     def handle(self):
-        self.line("* OK Mail EX local IMAP fixture")
+        self.line("* OK EX Mail local IMAP fixture")
         selected = "INBOX"
         while True:
             raw = self.rfile.readline()
@@ -226,7 +226,7 @@ class IMAP(Handler):
 
 class SMTP(Handler):
     def handle(self):
-        self.line("220 localhost Mail EX local SMTP fixture")
+        self.line("220 localhost EX Mail local SMTP fixture")
         authenticated = False
         recipients = []
         while True:
@@ -361,7 +361,7 @@ def run():
             subprocess.run(["openssl", *command], cwd=path, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                "-subj", "/CN=Mail EX Fixture CA", "-keyout", "ca.key", "-out", "ca.crt",
+                "-subj", "/CN=EX Mail Fixture CA", "-keyout", "ca.key", "-out", "ca.crt",
                 "-addext", "basicConstraints=critical,CA:TRUE")
         openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
                 "-keyout", "server.key", "-out", "server.csr")

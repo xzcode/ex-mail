@@ -1,7 +1,7 @@
 # M0 — Product specification
 
 ## Goals and scope
-A desktop client aggregating independent IMAP/SMTP and provider-API accounts, with local data, unified inbox/search, and per-account management. No Mail EX login, backend or mandatory cloud sync. Open-source desktop applications for Windows, macOS and Linux.
+A desktop client aggregating independent IMAP/SMTP and provider-API accounts, with local data, unified inbox/search, and per-account management. No EX Mail login, backend or mandatory cloud sync. Open-source desktop applications for Windows, macOS and Linux.
 
 ## UX
 Three panes: navigation/account tree, message list, reading pane. A unified inbox and unread view aggregate by account; every message retains its originating account. Compose is separate from the read pane; account identity must be explicit. Resizable panes, keyboard navigation, independent mail windows later. Contextual actions use server-confirmed status. Empty, loading, offline and error states are genuine, not fabricated.

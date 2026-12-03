@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Mail EX",
+  "productName": "EX Mail",
   "version": "0.1.2",
   "identifier": "com.xzcode.mail-ex",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Mail EX",
+        "title": "EX Mail",
         "width": 1280,
         "height": 800,
         "minWidth": 360,
@@ -36,7 +36,7 @@
     ],
     "publisher": "xzcode",
     "shortDescription": "Local-first email client",
-    "longDescription": "Mail EX aggregates independent email accounts, local mail archives, contacts, calendars and a durable outbox without requiring a Mail EX cloud account.",
+    "longDescription": "EX Mail aggregates independent email accounts, local mail archives, contacts, calendars and a durable outbox without requiring a EX Mail cloud account.",
     "category": "Productivity",
     "license": "MIT",
     "linux": {
@@ -46,8 +46,19 @@
           "ca-certificates",
           "libayatana-appindicator3-1 | libappindicator3-1",
           "libglib2.0-bin"
+        ],
+        "provides": [
+          "mail-ex"
+        ],
+        "conflicts": [
+          "mail-ex"
+        ],
+        "replaces": [
+          "mail-ex"
         ]
       }
-    }
-  }
+    },
+    "homepage": "https://github.com/xzcode/ex-mail"
+  },
+  "mainBinaryName": "mail-ex"
 }

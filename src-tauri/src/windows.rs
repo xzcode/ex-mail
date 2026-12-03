@@ -23,7 +23,7 @@ pub async fn open_compose_window(app:AppHandle,id:String)->Result<(),String>{
     if let Some(window)=app.get_webview_window(&label){return bring_to_front(&window)}
     work(app.clone(),move|s|{s.draft(&id)?;Ok(())}).await?;
     match WebviewWindowBuilder::new(&app,&label,WebviewUrl::App("index.html".into()))
-        .title("Mail EX — Compose").center().inner_size(880.0,760.0).min_inner_size(600.0,500.0).build(){
+        .title("EX Mail — Compose").center().inner_size(880.0,760.0).min_inner_size(600.0,500.0).build(){
         Ok(window)=>bring_to_front(&window),
         Err(e)=>{if let Some(window)=app.get_webview_window(&label){bring_to_front(&window)}else{Err(e.to_string())}}
     }
@@ -44,7 +44,7 @@ pub async fn open_reader_window(app:AppHandle,id:i64)->Result<(),String>{
         app.state::<ReaderWindows>().0.lock().map_err(|_|"Reader snapshot unavailable".to_string())?.insert(label.clone(),snapshot);
     }
     let created=WebviewWindowBuilder::new(&app,&label,WebviewUrl::App("index.html".into()))
-        .title("Mail EX — Message").inner_size(900.0,760.0).min_inner_size(500.0,400.0).build();
+        .title("EX Mail — Message").inner_size(900.0,760.0).min_inner_size(500.0,400.0).build();
     match created{
         Ok(window)=>{
             let handle=app.clone();let key=label.clone();

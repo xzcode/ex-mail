@@ -24,7 +24,7 @@ def prepare(app: Path, source: Path) -> None:
     application.set(A("allowBackup"), "false")
     providers = [p for p in application.findall("provider") if p.get(A("authorities")) == AUTHORITY]
     if len(providers) > 1:
-        raise ValueError("Duplicate Mail EX share providers")
+        raise ValueError("Duplicate EX Mail share providers")
     provider = providers[0] if providers else ET.SubElement(application, "provider")
     provider.set(A("name"), "com.xzcode.mailex.AttachmentFileProvider")
     provider.set(A("authorities"), AUTHORITY)
@@ -44,7 +44,7 @@ def prepare(app: Path, source: Path) -> None:
     ET.ElementTree(paths).write(xml, encoding="utf-8", xml_declaration=True)
     gradle = app / "build.gradle.kts"
     build = gradle.read_text()
-    dependency = '    implementation("androidx.core:core:1.13.1") // Mail EX attachment provider'
+    dependency = '    implementation("androidx.core:core:1.13.1") // EX Mail attachment provider'
     if dependency not in build:
         build, count = re.subn(r"(?m)^(dependencies\s*\{)\s*$", lambda m: m.group(1) + "\n" + dependency, build, count=1)
         if count != 1:

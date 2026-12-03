@@ -322,7 +322,7 @@ function newRequestId(){
   const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20)
 }
 async function cancelQueued(o:OutboxItem){if(confirm(t('Cancel this queued message?','取消这封待发送邮件？')))await run(async()=>{await api.cancelOutbox(o.id);await refreshOutbox()})}
-async function resolveInterrupted(o:OutboxItem){if(confirm(t('Only continue if no other Mail EX instance is sending this message. Marking it uncertain does not resend it.','请确认没有其他 Mail EX 实例正在发送此邮件。标为不确定不会再次发送。')))await run(async()=>{await api.interruptOutbox(o.id);await refreshOutbox()})}
+async function resolveInterrupted(o:OutboxItem){if(confirm(t('Only continue if no other EX Mail instance is sending this message. Marking it uncertain does not resend it.','请确认没有其他 EX Mail 实例正在发送此邮件。标为不确定不会再次发送。')))await run(async()=>{await api.interruptOutbox(o.id);await refreshOutbox()})}
 async function copyQueued(o:OutboxItem){
   if(o.state==='uncertain'&&!confirm(t('Verify whether the original message was delivered before creating another send request. Copy to a draft?','请先核对原邮件是否已经发送成功，再创建新的发送请求。复制为草稿？')))return
   await run(async()=>{await beginCompose(await api.copyOutbox(o.id))})
@@ -565,7 +565,7 @@ async function send(){
   if(scheduleEnabled.value){
     due=Math.floor(new Date(scheduleAt.value).getTime()/1000)
     if(!Number.isFinite(due)||due<=Math.floor(Date.now()/1000)){error.value=t('Choose a future send time.','请选择未来的发送时间。');return}
-    if(!confirm(t('Queue this message for automatic delivery at the selected time while Mail EX is running?','将邮件加入队列，并在 Mail EX 运行期间于指定时间自动发送？')))return
+    if(!confirm(t('Queue this message for automatic delivery at the selected time while EX Mail is running?','将邮件加入队列，并在 EX Mail 运行期间于指定时间自动发送？')))return
   }
   await run(async()=>{
     const id=deliveryRequestId.value
@@ -689,7 +689,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
 <template>
 <div class="shell" :data-theme="theme" :data-density="density" :class="{'standalone-compose':detachedCompose,'compact-layout':compactLayout&&!detachedCompose,'mobile-navigation':mobileNav,'mobile-reading':!mobileNav&&!!selected}" :style="{'--reader-font':readerFontSize+'px'}">
   <header v-if="!detachedCompose" class="top">
-    <div class="brand"><button v-if="compactLayout" class="mobile-menu" :aria-label="t('Mailboxes','邮箱导航')" :aria-expanded="mobileNav" @click="mobileNav=!mobileNav">☰</button><span class="logo" style="background:none;border:0;padding:0;box-shadow:none"><img src="/ex-brand.png" alt="" style="width:100%;height:100%;object-fit:contain;display:block;background:none;border:0;padding:0;box-shadow:none" /></span> Mail EX</div>
+    <div class="brand"><button v-if="compactLayout" class="mobile-menu" :aria-label="t('Mailboxes','邮箱导航')" :aria-expanded="mobileNav" @click="mobileNav=!mobileNav">☰</button><span class="logo" style="background:none;border:0;padding:0;box-shadow:none"><img src="/ex-brand.png" alt="" style="width:100%;height:100%;object-fit:contain;display:block;background:none;border:0;padding:0;box-shadow:none" /></span> EX Mail</div>
     <form class="search" @submit.prevent="applySearch"><input ref="searchInput" v-model="query" :placeholder="t('Search subject, sender, recipient, body','搜索主题、发件人、收件人、正文')" :aria-label="t('Search','搜索')"><button>{{t('Search','搜索')}}</button><button v-if="mode!=='drafts'&&mode!=='outbox'" type="button" :class="{active:advanced}" @click="advanced=!advanced">{{t('Filters','筛选')}}</button></form>
     <div class="top-actions">
       <button :disabled="busy" @click="sync()">↻ {{t('Sync','同步')}}</button>
@@ -730,7 +730,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
       <button class="add" @click="newAccount">＋ {{t('Add account','添加账号')}}</button>
       <button class="nav-row" @click="calendarPanel=true" :disabled="busy">▦ <span class="nav-label">{{t('Calendar','日历')}}</span></button>
       <button class="nav-row" @click="dataPanel=true" :disabled="busy"><span class="folder-symbol">⚙</span><span class="nav-label">{{t('Data management','数据管理')}}</span></button>
-      <div class="nav-footer">{{t('Local-first · No Mail EX cloud','本地优先 · 无强制云服务')}}</div>
+      <div class="nav-footer">{{t('Local-first · No EX Mail cloud','本地优先 · 无强制云服务')}}</div>
     </aside>
     <div class="split" role="separator" aria-orientation="vertical" @pointerdown="resize($event,'nav')"></div>
     <section class="message-list">
@@ -774,7 +774,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
         </template>
       </div>
       <div class="items" v-if="mode==='outbox'">
-        <div class="outbox-note">{{t('Scheduled messages send when due while Mail EX is running, including minimized. Overdue queued mail sends on the next launch. Uncertain or interrupted sends are never automatically retried.','Mail EX 运行期间（含最小化）会发送到期邮件；关机或退出期间到期的邮件在下次启动时处理。结果不确定或中断的邮件绝不自动重发。')}}</div>
+        <div class="outbox-note">{{t('Scheduled messages send when due while EX Mail is running, including minimized. Overdue queued mail sends on the next launch. Uncertain or interrupted sends are never automatically retried.','EX Mail 运行期间（含最小化）会发送到期邮件；关机或退出期间到期的邮件在下次启动时处理。结果不确定或中断的邮件绝不自动重发。')}}</div>
         <div v-for="o in currentOutbox" :key="o.id" class="outbox-row">
           <div class="outbox-heading"><strong>{{o.subject||t('(No subject)','（无主题）')}}</strong><span class="outbox-state" :data-state="o.state">{{outboxState(o)}}</span></div>
           <small>{{o.recipients}} · {{owner(o.account_id)?.name||o.account_id}}</small><small>{{o.due_at?date(o.due_at):t('Immediate delivery','立即发送')}}</small>
@@ -870,7 +870,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
     </form>
     <form v-else-if="dialog==='oauth'" class="modal" @submit.prevent="authorizeOAuth">
       <div class="modal-head"><h2>{{oauthForm.account_id?t('Reauthorize mailbox','重新授权邮箱'):t('OAuth mailbox sign-in','OAuth 邮箱登录')}}</h2><button type="button" @click="cancelOAuth" :disabled="oauthCanceling">×</button></div>
-      <p class="hint">{{t('Use your own registered desktop OAuth client. Mail EX opens the official authorization page in your system browser. No mailbox password is collected.','使用你自己的桌面应用 OAuth 注册信息。Mail EX 在系统浏览器打开官方授权页面，不收集邮箱登录密码。')}}</p>
+      <p class="hint">{{t('Use your own registered desktop OAuth client. EX Mail opens the official authorization page in your system browser. No mailbox password is collected.','使用你自己的桌面应用 OAuth 注册信息。EX Mail 在系统浏览器打开官方授权页面，不收集邮箱登录密码。')}}</p>
       <fieldset class="compose-fields" :disabled="oauthWaiting">
         <label>{{t('Provider','服务商')}}<select v-model="oauthForm.provider" :disabled="!!oauthForm.account_id"><option value="google">Gmail / Google Workspace</option><option value="outlook">Outlook.com / Hotmail</option><option value="microsoft">Microsoft 365 / Exchange Online</option></select></label>
         <label>{{t('Email address','邮箱地址')}}<input v-model="oauthForm.email" type="email" required :disabled="!!oauthForm.account_id"></label>
@@ -898,7 +898,7 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
         <textarea v-else class="compose-body" v-model="draft.body" :placeholder="t('Write your message…','撰写邮件正文…')" rows="12"></textarea>
         <div v-if="composeFiles.length" class="attachment-panel"><div class="attachment-title">{{t('Attachments','附件')}} ({{composeFiles.length}})</div><div v-for="(a,i) in composeFiles" :key="i" class="attachment-row"><span class="attachment-icon">▤</span><div class="attachment-name"><strong>{{a.name}}</strong><small>{{fileSize(attachedSize(a))}}</small></div><button type="button" @click="removeAttachment(i)">×</button></div></div>
         <label class="inline-label"><input type="checkbox" v-model="draft.save_sent_copy"> {{owner(draft.account_id)?.auth_kind==='pop3'?t('Save a local Sent copy','保存本地已发送副本'):t('Save an additional copy to the server Sent folder (turn off when the provider does this automatically)','额外保存副本到服务器已发送文件夹（服务商自动保存时请关闭）')}}</label>
-        <label class="inline-label"><input type="checkbox" v-model="scheduleEnabled"> {{t('Schedule delivery','定时发送')}}</label><label v-if="scheduleEnabled">{{t('Local send time','本地发送时间')}}<input type="datetime-local" v-model="scheduleAt" required><small>{{t('Mail EX must be running; overdue mail sends on the next launch.','Mail EX 需保持运行；退出期间到期的邮件将在下次启动时发送。')}}</small></label>
+        <label class="inline-label"><input type="checkbox" v-model="scheduleEnabled"> {{t('Schedule delivery','定时发送')}}</label><label v-if="scheduleEnabled">{{t('Local send time','本地发送时间')}}<input type="datetime-local" v-model="scheduleAt" required><small>{{t('EX Mail must be running; overdue mail sends on the next launch.','EX Mail 需保持运行；退出期间到期的邮件将在下次启动时发送。')}}</small></label>
         <label class="inline-label"><input type="checkbox" v-model="autosave"> {{t('Automatically save local drafts while editing','编辑时自动保存本地草稿')}} <small>{{dirty?t('Unsaved changes','未保存修改'):draftId?t('Saved','已保存'):''}}</small></label>
       </fieldset>
       <div class="error" v-if="error">{{error}}</div><div class="modal-actions"><button type="button" @click="closeDialog" :disabled="busy">{{t('Close','关闭')}}</button><button type="button" @click="saveDraft" :disabled="busy">{{t('Save draft','保存草稿')}}</button><button class="primary" :disabled="busy">{{scheduleEnabled?t('Schedule','加入定时队列'):t('Send','发送')}}</button></div>
@@ -930,17 +930,17 @@ onUnmounted(()=>{idleMounted=false;stopIdleWatches();unlistenIdleWatch?.();unlis
       </div>
       <div class="data-section"><h3>{{t('Mail behavior','邮件行为')}}</h3>
         <label v-if="!nativeMobile" class="inline-label"><input type="checkbox" v-model="idleEnabled">{{t('Real-time inbox updates (IMAP IDLE)','实时收件（IMAP IDLE）')}}</label>
-        <p v-if="!nativeMobile&&idleEnabled" class="hint">{{t('Listening: ','监听中：')}}{{idleCount}} · {{t('Polling fallback: ','轮询回退：')}}{{idleFallbackCount}} · {{t('If no polling interval is configured, fallback polling runs every five minutes. IDLE works while Mail EX is running.','未配置轮询间隔时自动回退为五分钟轮询。实时收件仅在 Mail EX 运行期间有效。')}}</p>
+        <p v-if="!nativeMobile&&idleEnabled" class="hint">{{t('Listening: ','监听中：')}}{{idleCount}} · {{t('Polling fallback: ','轮询回退：')}}{{idleFallbackCount}} · {{t('If no polling interval is configured, fallback polling runs every five minutes. IDLE works while EX Mail is running.','未配置轮询间隔时自动回退为五分钟轮询。实时收件仅在 EX Mail 运行期间有效。')}}</p>
         <label>{{t('Automatic inbox sync interval (minutes; 0 = manual unless IDLE enabled)','自动同步间隔（分钟；0 为手动，除非启用 IDLE）')}}<input v-model.number="autoMinutes" type="number" min="0" step="1" @blur="autoMinutes=Math.max(0,Math.floor(Number(autoMinutes)||0))"></label>
         <p class="hint">{{t('Automatic sync uses recent IMAP UID checkpoints; the next polling run after 15 minutes performs full reconciliation. Manual Sync always reconciles all flags and deletions.','自动同步使用近期 IMAP UID 检查点；完整校验满 15 分钟后，由下一次轮询再次执行完整校验。手动同步始终完整校验标记和删除。')}}</p>
         <label v-if="!compactLayout" class="inline-label"><input type="checkbox" v-model="separateCompose">{{t('Open new compose in an independent window','默认使用独立邮件撰写窗口')}}</label>
         <label class="inline-label"><input type="checkbox" v-model="autosave">{{t('Automatically save drafts','自动保存草稿')}}</label>
-        <label v-if="!nativeMobile" class="inline-label"><input type="checkbox" v-model="closeToTray" :disabled="!trayAvailable">{{t('Closing the main window keeps Mail EX in the system tray','关闭主窗口后驻留系统托盘')}}</label>
-        <p v-if="!nativeMobile" class="hint">{{trayAvailable?t('The tray can reopen Mail EX, synchronize or quit. Linux requires a compatible status notifier host. Quit stops scheduled delivery until the next launch.','托盘可重新打开应用、同步或退出；Linux 需要支持状态通知器的桌面环境。退出后定时发送暂停至下次启动。'):t('System tray is unavailable in this desktop session.','当前桌面会话不支持系统托盘。')}}</p>
+        <label v-if="!nativeMobile" class="inline-label"><input type="checkbox" v-model="closeToTray" :disabled="!trayAvailable">{{t('Closing the main window keeps EX Mail in the system tray','关闭主窗口后驻留系统托盘')}}</label>
+        <p v-if="!nativeMobile" class="hint">{{trayAvailable?t('The tray can reopen EX Mail, synchronize or quit. Linux requires a compatible status notifier host. Quit stops scheduled delivery until the next launch.','托盘可重新打开应用、同步或退出；Linux 需要支持状态通知器的桌面环境。退出后定时发送暂停至下次启动。'):t('System tray is unavailable in this desktop session.','当前桌面会话不支持系统托盘。')}}</p>
         <div class="organizer-action-row"><button @click="settingsPanel=false;dataPanel=true">{{t('Storage and backups','存储及备份')}}</button><button @click="settingsPanel=false;calendarPanel=true">{{t('Calendar and notifications','日历及通知')}}</button></div>
       </div>
       <div v-if="!nativeMobile" class="data-section"><h3>{{t('Keyboard shortcuts','快捷键')}}</h3><div class="shortcut-list"><span>{{t('New message','写邮件')}}</span><kbd>Ctrl / ⌘ + N</kbd><span>{{t('Search','搜索')}}</span><kbd>Ctrl / ⌘ + F</kbd><span>{{t('Synchronize','同步')}}</span><kbd>F5</kbd><span>{{t('Settings','设置')}}</span><kbd>Ctrl / ⌘ + ,</kbd><span>{{t('Save draft','保存草稿')}}</span><kbd>Ctrl / ⌘ + S</kbd></div></div>
-      <div class="modal-actions"><button v-if="!nativeMobile" @click="settingsPanel=false;requestDesktopClose(true)">{{t('Quit Mail EX','退出 Mail EX')}}</button><button class="primary" @click="settingsPanel=false">{{t('Done','完成')}}</button></div>
+      <div class="modal-actions"><button v-if="!nativeMobile" @click="settingsPanel=false;requestDesktopClose(true)">{{t('Quit EX Mail','退出 EX Mail')}}</button><button class="primary" @click="settingsPanel=false">{{t('Done','完成')}}</button></div>
     </section>
   </div>
   <div v-if="closePrompt" class="close-confirm-overlay" role="alertdialog" aria-modal="true" aria-labelledby="close-confirm-title">

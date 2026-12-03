@@ -1,4 +1,4 @@
-name: Mobile preview builds
+name: EX Mail mobile preview builds
 on:
   workflow_dispatch:
     inputs:
@@ -16,8 +16,8 @@ permissions:
 jobs:
   android:
     if: inputs.platform == 'android' || inputs.platform == 'both'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,15 +27,62 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-      - run: npm ci
+          java-version: '21'
+      - name: Rust
+        run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      - name: Bootstrap Android SDK
+        run: bash scripts/setup-android-runner.sh build
+      - run: npm ci --no-audit --no-fund
+      - name: Restore Gradle downloads
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-2.*
+          key: ex-mail-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock', 'scripts/setup-android-runner.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          restore-keys: |
+            ex-mail-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'src-tauri/Cargo.lock', 'scripts/setup-android-runner.sh') }}-
+      - name: Limit Gradle worker concurrency
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle"
+          printf '\norg.gradle.workers.max=2\norg.gradle.parallel=false\n' >> "$HOME/.gradle/gradle.properties"
       - name: Build Android ARM64 debug APK
+        id: android-build
         run: bash scripts/mobile-build.sh android aarch64
+      - name: Save Gradle downloads (including partial download progress)
+        if: ${{ !cancelled() && (steps.android-build.outcome == 'success' || steps.android-build.outcome == 'failure') }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-2.*
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+      - name: Verify APK and prepare named artifact
+        shell: bash
+        run: |
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)
+          test -n "$apk"
+          bash scripts/verify-android-apk.sh "$apk" arm64-v8a
+          mkdir -p staging
+          version=$(node -p 'require("./package.json").version')
+          cp "$apk" "staging/EX-Mail-$version-android-arm64-debug.apk"
+          (cd staging && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: Mail-EX-android-arm64-debug
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          name: EX-Mail-android-arm64-debug
+          path: staging/
           if-no-files-found: error
+      - name: Upload Android packaging diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: EX-Mail-android-arm64-build-logs
+          path: android-build-logs/*.log
+          if-no-files-found: warn
   ios:
     if: inputs.platform == 'ios' || inputs.platform == 'both'
     runs-on: macos-latest
@@ -46,6 +93,8 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci
+      - name: Rust
+        run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      - run: npm ci --no-audit --no-fund
       - name: Build iOS simulator preview
         run: bash scripts/mobile-build.sh ios

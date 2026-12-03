@@ -16,14 +16,14 @@ class AndroidPreparation(unittest.TestCase):
             app = Path(directory) / "app"
             manifest = app / "src/main/AndroidManifest.xml"
             manifest.parent.mkdir(parents=True)
-            manifest.write_text(f'<manifest xmlns:android="{module.NS}"><application android:label="Mail EX" /></manifest>')
+            manifest.write_text(f'<manifest xmlns:android="{module.NS}"><application android:label="EX Mail" /></manifest>')
             (app / "build.gradle.kts").write_text("dependencies {\n}\n")
             source = script.parent.parent / "mobile/android/AttachmentSharePlugin.kt"
             module.prepare(app, source)
             first = manifest.read_bytes()
             module.prepare(app, source)
             self.assertEqual(first, manifest.read_bytes())
-            self.assertEqual((app / "build.gradle.kts").read_text().count("Mail EX attachment provider"),1)
+            self.assertEqual((app / "build.gradle.kts").read_text().count("EX Mail attachment provider"),1)
             tree = ET.parse(manifest)
             providers = tree.findall("application/provider")
             self.assertEqual(len(providers), 1)

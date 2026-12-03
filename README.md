@@ -1,22 +1,22 @@
-# Mail EX
+# EX Mail
 
-<img src="assets/ex-brand/icon.png" width="80" height="80" alt="Mail EX logo" />
+<img src="assets/ex-brand/icon.png" width="80" height="80" alt="EX Mail logo" />
 
-Local-first, open-source desktop email client for Windows, macOS and Linux.
+Local-first, open-source email client for Windows, macOS, Linux and Android (preview), with iOS in development.
 
 [简体中文](README.zh-CN.md) · [Product specification](docs/PRODUCT.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
 
 ## Downloads
 
-[v0.1.1 Preview](https://github.com/xzcode/mail-ex/releases/tag/v0.1.1) is the latest Linux maintenance preview. The previous [v0.1.0 Preview](https://github.com/xzcode/mail-ex/releases/tag/v0.1.0) remains available.
+[v0.1.1 Preview](https://github.com/xzcode/ex-mail/releases/tag/v0.1.1) is the latest Linux maintenance preview. The previous [v0.1.0 Preview](https://github.com/xzcode/ex-mail/releases/tag/v0.1.0) remains available.
 
 | Platform | Installer | Verification |
 | --- | --- | --- |
-| Windows x64 (0.1.0) | [EXE](https://github.com/xzcode/mail-ex/releases/download/v0.1.0/Mail-EX-0.1.0-windows-x64.exe) | Native CI build and core tests |
-| Linux x86-64 (0.1.1) | [DEB](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/Mail-EX-0.1.1-linux-x86_64.deb) | Native build, extracted-package startup and IPC; draft-close regression verified |
+| Windows x64 (0.1.0) | [EXE](https://github.com/xzcode/ex-mail/releases/download/v0.1.0/Mail-EX-0.1.0-windows-x64.exe) | Native CI build and core tests |
+| Linux x86-64 (0.1.1) | [DEB](https://github.com/xzcode/ex-mail/releases/download/v0.1.1/Mail-EX-0.1.1-linux-x86_64.deb) | Native build, extracted-package startup and IPC; draft-close regression verified |
 | macOS ARM64 / Intel | Pending | Final DMG verification required |
 
-[0.1.1 SHA-256 checksums](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/SHA256SUMS.txt) · [0.1.1 Build manifest](https://github.com/xzcode/mail-ex/releases/download/v0.1.1/build-manifest.json)
+[0.1.1 SHA-256 checksums](https://github.com/xzcode/ex-mail/releases/download/v0.1.1/SHA256SUMS.txt) · [0.1.1 Build manifest](https://github.com/xzcode/ex-mail/releases/download/v0.1.1/build-manifest.json)
 
 This is a preview, not a production stability or actual mail-provider compatibility guarantee. Use a test mailbox first. Windows installer is not Authenticode-signed. Linux requires the declared GTK/WebKitGTK and TLS runtime dependencies.
 
@@ -37,7 +37,7 @@ cargo test --manifest-path core/Cargo.toml
 npm run tauri dev
 ```
 
-To build a native package on the target OS: `npm run tauri build`. No Mail EX server required.
+To build a native package on the target OS: `npm run tauri build`. No EX Mail server required.
 
 ## Security notes
 
@@ -49,7 +49,11 @@ MIT.
 
 ## Mobile development
 
-Android and iOS support is in development in the same Rust/Tauri/Vue project. The shared mobile entry, handset layout, native document import and Android attachment save/share and document export source are implemented; native mobile builds, device tests and releases are pending. iOS export/share and native OAuth remain pending. See [Mobile roadmap and build instructions](docs/MOBILE.md).
+Android and iOS support is in development in the same Rust/Tauri/Vue project. The shared mobile entry, handset layout, native document import and Android attachment save/share and document export source are implemented; an Android ARM64 debug APK has been built and statically verified; device tests and production-signed releases are pending. iOS export/share and native OAuth remain pending. See [Mobile roadmap and build instructions](docs/MOBILE.md).
 
 
 The master development version is 0.1.2. A Linux DEB candidate has passed native startup checks; the latest published preview remains v0.1.1.
+
+## Rename and compatibility
+
+The project is now **EX Mail** (`xzcode/ex-mail`, formerly Mail EX). Existing releases retain their original filenames. The desktop bundle identifier `com.xzcode.mail-ex`, Android/iOS identifier `com.xzcode.mailex`, native executable `mail-ex`, database and backup/configuration format identifiers remain unchanged to protect existing data. Installer replacement/upgrade behavior on each OS must be validated before public release. Back up existing data before upgrading. New package artifacts use the EX Mail brand. Use [GitHub Actions](https://github.com/xzcode/ex-mail/actions) for hosted-runner validation.
