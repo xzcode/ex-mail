@@ -1,44 +1,50 @@
 {
-  "brand_version": "1.0",
-  "revision": "v1.0.0-rollout.1",
+  "brand_version": "2.0",
+  "revision": "2.4",
   "repository": "xzcode/ex-brand",
-  "commit": "7086bb1e6c74a72b023703cd52630376118e7777",
+  "commit": "d323d9f81769b0c82ec561887cd49130a57c15c4",
   "product": "mail-ex",
-  "native_sha256": "a82d0f4527f73926188db89ba24fa072ec61243dfd1356b3abdfacda3409c6f0",
-  "quality": "approved source-derived raster exports; not native HD",
+  "native_sha256": "9a2b533e684288fb46003debf297945b2e8b36f5f984348e1a6ef319e4a8e060",
+  "quality": "Verified approved raster source, transparent platform exports; larger sizes interpolated.",
+  "current_asset_id": "ex-mail",
+  "source_sha256": "121b3283f8734c2421a355d0c89d309e94b34b2fad78865c83db1e6dad1f6762",
   "files": {
     "assets/ex-brand/icon.png": {
-      "sha256": "a82d0f4527f73926188db89ba24fa072ec61243dfd1356b3abdfacda3409c6f0",
-      "source": "icons/mail-ex/native.png"
-    },
-    "src-tauri/icons/32x32.png": {
-      "sha256": "23e2caf6ddc392a993e2c5a2ace2840089b5a7767be5a3e58e4ec1555e31252f",
-      "source": "icons/mail-ex/32.png"
-    },
-    "src-tauri/icons/128x128.png": {
-      "sha256": "16c275066cf7d1a8b71573508e95a7b2ac14c830930875d17a156d527f5c3e75",
-      "source": "icons/mail-ex/128.png"
-    },
-    "src-tauri/icons/128x128@2x.png": {
-      "sha256": "2d4b0e6633e247e374778d72783d14648e41193526e18f8b881512ce50229713",
-      "source": "icons/mail-ex/256.png"
-    },
-    "src-tauri/icons/icon.ico": {
-      "sha256": "aa8b3ab3c9b8a350ca2faa6b049a0d90be2c0a3b40905d738b3e410a85e4590b",
-      "source": "icons/mail-ex/icon.ico"
-    },
-    "src-tauri/icons/icon.icns": {
-      "sha256": "665187a2bc08dcbbf9d6e3894c8af657a66bad36c64d385e025e6eaa5a1f129d",
-      "source": "icons/mail-ex/icon.icns"
-    },
-    "src-tauri/icons/icon.png": {
-      "sha256": "9f1782182879bd892f5147bade091baf0f701fb9160940b9900fb41102388f23",
-      "source": "icons/mail-ex/512.png"
+      "sha256": "9a2b533e684288fb46003debf297945b2e8b36f5f984348e1a6ef319e4a8e060",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-mail/native.png"
     },
     "public/ex-brand.png": {
-      "sha256": "a82d0f4527f73926188db89ba24fa072ec61243dfd1356b3abdfacda3409c6f0",
-      "source": "icons/mail-ex/native.png"
+      "sha256": "9a2b533e684288fb46003debf297945b2e8b36f5f984348e1a6ef319e4a8e060",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-mail/native.png"
+    },
+    "src-tauri/icons/128x128.png": {
+      "sha256": "fa88d3b42162e6f36bfe80140fc14839344bbe0d5af5f3ad37233e1acba0f7fa",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-mail/128.png"
+    },
+    "src-tauri/icons/128x128@2x.png": {
+      "sha256": "052d3151f00928203143cfc584d063078842bf0dd4e2bc4c9bb8c79095573d81",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-mail/256.png"
+    },
+    "src-tauri/icons/32x32.png": {
+      "sha256": "679018fd9a5e3632924a015540df65509c51f9ba65b715aa985a43428166686c",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-mail/32.png"
+    },
+    "src-tauri/icons/icon.icns": {
+      "sha256": "e1c210dda8b2ca51d0ed47c8f9181d33ad1fd43d39bb8671671227245a5d45fa",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-mail/icon.icns"
+    },
+    "src-tauri/icons/icon.ico": {
+      "sha256": "6a4caadb7d81038d57428acc752fd3d1daf28c31a64f5737b9afa2fe5c2a02a8",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-mail/icon.ico"
+    },
+    "src-tauri/icons/icon.png": {
+      "sha256": "257236c5898e5a957ba28ce318c6d432c3ac1628e4f98259332c1005654014e9",
+      "source": "design/v2.0/rollout/v2.4/icons/ex-mail/512.png"
+    },
+    "assets/app-icon.svg": {
+      "sha256": "6f34768beec77b277a7ec5d38533a1f9e96cbfed75380c074e56e9a2e26922d1",
+      "source": "SVG wrapper of design/v2.0/rollout/v2.4/icons/ex-mail/native.png"
     }
   },
-  "notes": "All product logos use the same locked artwork. Existing system status/notification glyphs are not product logos."
+  "notes": "Existing status/tray glyphs and application identifiers are unchanged. Mobile builds and native shell appearance still require platform verification."
 }
