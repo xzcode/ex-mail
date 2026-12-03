@@ -1,0 +1,124 @@
+name: Publish EX Mail desktop preview
+
+# A maintainer explicitly starts this workflow on master.
+# Never publish from a PR, push, or an unverified build.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (must match the application source)'
+        required: true
+        default: '0.1.2'
+        type: string
+      publish_preview:
+        description: 'Build, verify and publish the four desktop preview installers'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ex-mail-desktop-preview
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate version, brand and publication request
+        env:
+          VERSION: ${{ inputs.version }}
+          CONFIRMED: ${{ inputs.publish_preview }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/master
+          test "$CONFIRMED" = true
+          python3 - <<'PY'
+          import hashlib, json, os, re, tomllib
+          from pathlib import Path
+          version = os.environ["VERSION"]
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "Invalid version"
+          assert json.loads(Path("package.json").read_text())["version"] == version
+          conf = json.loads(Path("src-tauri/tauri.conf.json").read_text())
+          assert conf["version"] == version and conf["productName"] == "EX Mail"
+          assert tomllib.loads(Path("src-tauri/Cargo.toml").read_text())["package"]["version"] == version
+          brand = json.loads(Path("assets/ex-brand/source.json").read_text())
+          for path, record in brand["files"].items():
+              assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == record["sha256"], path
+          print("Verified pinned EX Brand revision", brand["revision"])
+          PY
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add // []' > existing-releases.json
+          jq -e --arg tag "v$VERSION" 'all(.[]; .tag_name != $tag)' existing-releases.json
+          if git ls-remote --exit-code --refs origin "refs/tags/v$VERSION"; then
+            echo 'Version tag already exists; refusing to overwrite.' >&2
+            exit 1
+          else
+            code=$?
+            test "$code" -eq 2
+          fi
+  build:
+    needs: preflight
+    uses: ./.github/workflows/desktop-packages.yml
+    with:
+      platforms: all
+  publish:
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: EX-Mail-*
+          path: desktop-artifacts
+      - name: Verify complete installer set and prepare release manifest
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/stage-desktop-preview.py
+      - name: Publish verified desktop preview
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # Create a draft first. Never replace or publish a partial release.
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "EX Mail $VERSION Preview" --notes-file release-notes.md \
+            --draft --prerelease release-files/*
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add // []' > draft-releases.json
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          tag = "v" + os.environ["VERSION"]
+          candidates = [r for r in json.loads(Path("draft-releases.json").read_text()) if r["tag_name"] == tag]
+          assert len(candidates) == 1
+          release = candidates[0]
+          assert release["draft"] and release["prerelease"]
+          assert release["target_commitish"] == os.environ["GITHUB_SHA"]
+          expected = {p.name: p for p in Path("release-files").iterdir() if p.is_file()}
+          assets = release["assets"]
+          assert len(assets) == len(expected)
+          for asset in assets:
+              p = expected.pop(asset["name"])
+              assert asset["state"] == "uploaded" and asset["size"] == p.stat().st_size
+              assert asset.get("digest") == "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest(), p.name
+          assert not expected
+          print("Verified all uploaded release asset sizes and SHA-256 digests")
+          PY
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,tagName,assets > published.json
+          jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and .isPrerelease == true and (.assets | length) == 6' published.json
+          jq -r .url published.json >> "$GITHUB_STEP_SUMMARY"
