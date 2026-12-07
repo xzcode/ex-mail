@@ -1,0 +1,21 @@
+name: Owner-approved icon build request
+on:
+  push:
+    branches: [release-control/icon-20261207]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.repository == 'xzcode/ex-mail'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Start existing maintained workflows on the reviewed master source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/branches/master" --jq .commit.sha)
+          [[ "$actual" == d6d463eb9d* ]]
+          gh workflow run publish-desktop-preview.yml --repo "$GITHUB_REPOSITORY" --ref master -f version=0.1.2 -f publish_preview=true
